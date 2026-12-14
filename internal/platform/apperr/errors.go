@@ -1,6 +1,9 @@
 package apperr
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 type Kind string
 
@@ -57,7 +60,8 @@ func As(err error) (*Error, bool) {
 	if err == nil {
 		return nil, false
 	}
-	if e, ok := err.(*Error); ok {
+	var e *Error
+	if errors.As(err, &e) {
 		return e, true
 	}
 	return nil, false

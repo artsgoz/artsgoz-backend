@@ -1,21 +1,27 @@
 package contact
 
 import (
-	"cloud.google.com/go/firestore"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/artsgoz/artsgoz-backend/internal/modules/contact/application"
-	fsrepo "github.com/artsgoz/artsgoz-backend/internal/modules/contact/infrastructure/persistence/firestore"
+	pgrepo "github.com/artsgoz/artsgoz-backend/internal/modules/contact/infrastructure/persistence/postgres"
 	"github.com/artsgoz/artsgoz-backend/internal/modules/contact/interface/rest"
 )
 
 type Module struct {
-	Handler *rest.ContactSubmissionHandler
+	Handler *rest.ContactHandler
 }
 
-func New(client *firestore.Client) *Module {
-	repo := fsrepo.NewFirestoreRepository(client)
-	submitUC := application.NewSubmitContact(repo)
-	handler := rest.NewContactSubmissionHandler(submitUC)
+func New(pool *pgxpool.Pool) *Module {
+	repo := pgrepo.NewContactRepository(pool)
+
+	handler := rest.NewContactHandler(
+		application.NewSubmitContact(repo),
+		application.NewListContacts(repo),
+		application.NewGetContact(repo),
+		application.NewUpdateContactStatus(repo),
+		application.NewDeleteContact(repo),
+	)
 
 	return &Module{Handler: handler}
 }

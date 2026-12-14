@@ -1,6 +1,9 @@
 package apperr
 
 import (
+	"errors"
+	"log"
+
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -21,11 +24,32 @@ func statusFor(kind Kind) int {
 	}
 }
 
+func kindForStatus(code int) Kind {
+	switch code {
+	case fiber.StatusBadRequest, fiber.StatusUnprocessableEntity:
+		return KindValidation
+	case fiber.StatusUnauthorized:
+		return KindUnauthorized
+	case fiber.StatusForbidden:
+		return KindForbidden
+	case fiber.StatusNotFound:
+		return KindNotFound
+	case fiber.StatusConflict:
+		return KindConflict
+	default:
+		return KindInternal
+	}
+}
+
 // FiberErrorHandler wires *apperr.Error into Fiber's centralised error pipeline.
-// Plain errors fall back to 500.
+// Plain errors fall back to 500 and are logged server-side without leaking internals.
 func FiberErrorHandler(c fiber.Ctx, err error) error {
 	if appErr, ok := As(err); ok {
+		if appErr.Kind == KindInternal {
+			log.Printf("[ERROR] %s %s: %v", c.Method(), c.Path(), appErr)
+		}
 		body := fiber.Map{
+			"success": false,
 			"kind":    string(appErr.Kind),
 			"message": appErr.Message,
 		}
@@ -35,15 +59,23 @@ func FiberErrorHandler(c fiber.Ctx, err error) error {
 		return c.Status(statusFor(appErr.Kind)).JSON(body)
 	}
 
-	if fe, ok := err.(*fiber.Error); ok {
+	var fe *fiber.Error
+	if errors.As(err, &fe) {
+		kind := kindForStatus(fe.Code)
+		if fe.Code >= fiber.StatusInternalServerError {
+			log.Printf("[ERROR] %s %s: fiber error %d: %v", c.Method(), c.Path(), fe.Code, fe)
+		}
 		return c.Status(fe.Code).JSON(fiber.Map{
-			"kind":    "internal",
+			"success": false,
+			"kind":    string(kind),
 			"message": fe.Message,
 		})
 	}
 
+	log.Printf("[ERROR] %s %s: unexpected error: %v", c.Method(), c.Path(), err)
 	return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-		"kind":    "internal",
+		"success": false,
+		"kind":    string(KindInternal),
 		"message": "internal server error",
 	})
 }

@@ -4,48 +4,67 @@ import (
 	"context"
 	"log"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
-	"cloud.google.com/go/firestore"
+	"github.com/gofiber/fiber/v3"
 
 	"github.com/artsgoz/artsgoz-backend/config"
 	"github.com/artsgoz/artsgoz-backend/internal/modules/contact"
 	contactrest "github.com/artsgoz/artsgoz-backend/internal/modules/contact/interface/rest"
+	"github.com/artsgoz/artsgoz-backend/internal/platform/auth"
 	"github.com/artsgoz/artsgoz-backend/internal/platform/httpserver"
+	"github.com/artsgoz/artsgoz-backend/internal/platform/postgres"
 )
 
 func main() {
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	if err := config.LoadFromSecretManager(ctx); err != nil {
 		log.Fatalf("load secrets: %v", err)
 	}
 
-	projectID := os.Getenv("GCP_PROJECT_ID")
-	if projectID == "" {
-		projectID = "chula-artsgoz-website"
-	}
-
-	// 1. Initialize Firestore Client
-	fsClient, err := firestore.NewClient(ctx, projectID)
+	pool, err := postgres.New(ctx, os.Getenv("DATABASE_URL"))
 	if err != nil {
-		log.Fatalf("firestore client init: %v", err)
+		log.Fatalf("postgres: %v", err)
 	}
-	defer fsClient.Close()
+	defer pool.Close()
 
-	// 2. Initialize Modules
-	contactMod := contact.New(fsClient)
+	contactMod := contact.New(pool)
 
-	// 3. Register HTTP Routes
 	app := httpserver.New()
-	api := app.Group("/api/v1")
-	contactrest.RegisterRoutes(api, contactMod.Handler)
+	app.Get("/health", func(c fiber.Ctx) error {
+		return c.JSON(fiber.Map{"status": "ok"})
+	})
 
-	// 4. Listen on PORT
+	api := app.Group("/api/v1")
+	contactrest.RegisterRoutes(
+		api,
+		contactMod.Handler,
+		auth.FirebaseAuthMiddleware(),
+		auth.RequireAdmin(pool),
+	)
+
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "3000"
 	}
-	if err := app.Listen(":" + port); err != nil {
-		log.Fatalf("listen: %v", err)
+
+	go func() {
+		if err := app.Listen(":" + port); err != nil {
+			log.Printf("server stopped: %v", err)
+			stop()
+		}
+	}()
+
+	<-ctx.Done()
+	log.Println("shutting down server...")
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := app.ShutdownWithContext(shutdownCtx); err != nil {
+		log.Printf("graceful shutdown error: %v", err)
 	}
 }
