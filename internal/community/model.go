@@ -39,20 +39,6 @@ type Contact struct {
 
 func (Contact) TableName() string { return "contact_submissions" }
 
-type Review struct {
-	ID        string    `json:"id" gorm:"type:uuid;primaryKey"`
-	Company   string    `json:"company" binding:"required"`
-	Role      string    `json:"role" binding:"required"`
-	Content   string    `json:"content" binding:"required"`
-	Author    string    `json:"author"`
-	Date      string    `json:"date"`
-	Status    string    `json:"status"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
-
-func (Review) TableName() string { return "reviews" }
-
 type UpsertFAQInput struct {
 	Question  string   `json:"question"`
 	Answer    string   `json:"answer"`

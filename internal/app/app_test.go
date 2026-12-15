@@ -24,8 +24,14 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 			{"GET", "/admin/contacts"}, {"GET", "/admin/contacts/:id"}, {"PUT", "/admin/contacts/:id"}, {"PATCH", "/admin/contacts/:id/status"}, {"DELETE", "/admin/contacts/:id"},
 			{"GET", "/departments"}, {"GET", "/professors"}, {"GET", "/professors/filters"}, {"GET", "/professors/:id"},
 			{"POST", "/admin/professors"}, {"GET", "/admin/professors/:id"}, {"PUT", "/admin/professors/:id"}, {"DELETE", "/admin/professors/:id"},
+			{"GET", "/curricula"}, {"GET", "/curricula/:id"},
+			{"GET", "/credit-tracking/profile"}, {"PUT", "/credit-tracking/profile"}, {"GET", "/credit-tracking/subjects"},
+			{"PUT", "/credit-tracking/subjects/:courseId"}, {"POST", "/credit-tracking/subjects/custom"}, {"DELETE", "/credit-tracking/subjects/custom/:courseId"},
 			{"GET", "/me"}, {"GET", "/user/pdpa"}, {"POST", "/user/pdpa"},
-			{"GET", "/reviews"}, {"POST", "/reviews"}, {"GET", "/admin/reviews"}, {"PUT", "/admin/reviews/:id/approve"}, {"DELETE", "/admin/reviews/:id"},
+			{"GET", "/internships"}, {"GET", "/internships/:id"}, {"GET", "/internships/bookmarks"},
+			{"POST", "/internships/:id/bookmark"}, {"DELETE", "/internships/:id/bookmark"},
+			{"POST", "/admin/internships"}, {"PUT", "/admin/internships/:id"}, {"DELETE", "/admin/internships/:id"},
+			{"GET", "/reviews"}, {"POST", "/reviews"}, {"GET", "/admin/reviews"}, {"PUT", "/admin/reviews/:id/approve"}, {"PUT", "/admin/reviews/:id/reject"}, {"DELETE", "/admin/reviews/:id"},
 			{"GET", "/admin/comments"}, {"PATCH", "/admin/comments/:id"}, {"GET", "/admin/tags"},
 			{"POST", "/admin/media/upload"}, {"GET", "/admin/dashboard/stats"}, {"GET", "/admin/users"},
 		} {
@@ -35,8 +41,8 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 		}
 		for _, path := range []string{
 			"/admin/users", "/admin/articles", "/admin/contacts", "/admin/faqs",
-			"/admin/professors", "/admin/reviews", "/admin/dashboard/stats",
-			"/user/pdpa",
+			"/admin/professors", "/admin/internships", "/admin/reviews", "/admin/dashboard/stats",
+			"/user/pdpa", "/credit-tracking/profile", "/credit-tracking/subjects", "/internships/bookmarks",
 		} {
 			request := httptest.NewRequest(http.MethodGet, prefix+path, nil)
 			request.Header.Set("X-User-Role", "editor")

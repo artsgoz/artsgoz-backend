@@ -11,11 +11,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/artsgoz/artsgoz-backend/internal/academic"
 	"github.com/artsgoz/artsgoz-backend/internal/activity"
 	"github.com/artsgoz/artsgoz-backend/internal/article"
 	"github.com/artsgoz/artsgoz-backend/internal/comment"
 	"github.com/artsgoz/artsgoz-backend/internal/community"
 	"github.com/artsgoz/artsgoz-backend/internal/dashboard"
+	"github.com/artsgoz/artsgoz-backend/internal/internship"
 	"github.com/artsgoz/artsgoz-backend/internal/platform/config"
 	"github.com/artsgoz/artsgoz-backend/internal/platform/postgres"
 	"github.com/artsgoz/artsgoz-backend/internal/professor"
@@ -56,8 +58,10 @@ func run() error {
 	if err := database.DB.WithContext(migrationCtx).AutoMigrate(
 		&user.User{},
 		&article.Article{}, &article.Category{}, &article.ActivityLog{}, &article.Tag{},
-		&community.FAQ{}, &community.Contact{}, &community.Review{},
+		&community.FAQ{}, &community.Contact{},
 		&professor.Department{}, &professor.Professor{},
+		&academic.Curriculum{}, &academic.SectionCurriculum{}, &academic.Course{}, &academic.SectionCourse{}, &academic.StudentCourse{},
+		&internship.Internship{}, &internship.InternshipBookmark{}, &internship.Review{},
 		&comment.Comment{}, &activity.ActivityLog{}, &dashboard.TrafficRecord{},
 	); err != nil {
 		return fmt.Errorf("synchronize schema: %w", err)
