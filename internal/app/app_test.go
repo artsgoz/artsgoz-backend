@@ -11,7 +11,7 @@ import (
 )
 
 func TestUnifiedRoutesAndAuthentication(t *testing.T) {
-	engine := server.New(gin.TestMode)
+	engine := server.New(gin.TestMode, "http://localhost:4300")
 	app.RegisterRoutes(engine, nil, nil, config.Config{})
 	routes := map[string]bool{}
 	for _, route := range engine.Routes() {
@@ -20,7 +20,12 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 	for _, prefix := range []string{"/api", "/api/v1"} {
 		for _, route := range []struct{ method, path string }{
 			{"POST", "/auth/firebase"}, {"GET", "/articles"}, {"GET", "/articles/:id"}, {"POST", "/articles/:id/views"},
-			{"POST", "/contacts"}, {"GET", "/faqs"}, {"GET", "/admin/contacts"}, {"GET", "/admin/reviews"},
+			{"POST", "/contacts"}, {"GET", "/faqs"}, {"GET", "/admin/faqs"}, {"PUT", "/admin/faqs/:id"}, {"DELETE", "/admin/faqs/:id"},
+			{"GET", "/admin/contacts"}, {"GET", "/admin/contacts/:id"}, {"DELETE", "/admin/contacts/:id"},
+			{"GET", "/departments"}, {"GET", "/professors"}, {"GET", "/professors/filters"}, {"GET", "/professors/:id"},
+			{"POST", "/admin/professors"}, {"PUT", "/admin/professors/:id"}, {"DELETE", "/admin/professors/:id"},
+			{"GET", "/user/pdpa"}, {"POST", "/user/pdpa"},
+			{"GET", "/reviews"}, {"POST", "/reviews"}, {"GET", "/admin/reviews"}, {"PUT", "/admin/reviews/:id/approve"}, {"DELETE", "/admin/reviews/:id"},
 			{"GET", "/admin/comments"}, {"PATCH", "/admin/comments/:id"}, {"GET", "/admin/tags"},
 			{"POST", "/admin/media/upload"}, {"GET", "/admin/dashboard/stats"}, {"GET", "/admin/users"},
 		} {
@@ -28,7 +33,11 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 				t.Errorf("missing %s %s%s", route.method, prefix, route.path)
 			}
 		}
-		for _, path := range []string{"/admin/users", "/admin/articles", "/admin/contacts", "/admin/reviews", "/admin/dashboard/stats"} {
+		for _, path := range []string{
+			"/admin/users", "/admin/articles", "/admin/contacts", "/admin/faqs",
+			"/admin/professors", "/admin/reviews", "/admin/dashboard/stats",
+			"/user/pdpa",
+		} {
 			request := httptest.NewRequest(http.MethodGet, prefix+path, nil)
 			request.Header.Set("X-User-Role", "editor")
 			response := httptest.NewRecorder()

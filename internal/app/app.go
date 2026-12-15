@@ -21,6 +21,7 @@ import (
 	"github.com/artsgoz/artsgoz-backend/internal/media"
 	"github.com/artsgoz/artsgoz-backend/internal/platform/config"
 	"github.com/artsgoz/artsgoz-backend/internal/platform/postgres"
+	"github.com/artsgoz/artsgoz-backend/internal/professor"
 	"github.com/artsgoz/artsgoz-backend/internal/server"
 	"github.com/artsgoz/artsgoz-backend/internal/user"
 	"github.com/gin-gonic/gin"
@@ -108,6 +109,8 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 	commentHandler := comment.NewHandler(comment.NewService(commentRepository, activityService))
 	dashboardHandler := dashboard.NewHandler(dashboard.NewService(dashboard.NewGormRepository(db), commentRepository, activityService))
 	articleHandler := article.NewHandler(article.NewService(article.NewGormRepository(db)))
+	professorHandler := professor.NewHandler(professor.NewService(professor.NewGormRepository(db)))
+	adminRoles := server.RequireRoles(server.RoleEditor, server.RoleStaff, server.RoleSuperAdmin, server.RoleAdmin)
 	var storage media.StorageProvider = media.NewLocalStorageProvider(cfg.UploadDir, cfg.UploadBaseURL)
 	if cfg.StorageBucket != "" {
 		storage = media.NewCloudStorageProvider(cfg.StorageBucket, "", storage)
@@ -117,13 +120,14 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 		api := engine.Group(prefix)
 		auth.Register(api, authService)
 		user.Register(api, db, requireAuth)
-		article.RegisterRoutes(api, articleHandler, requireAuth, server.RequireRoles(server.Role("writer"), server.RoleEditor, server.RoleSuperAdmin, server.Role("admin")))
+		article.RegisterRoutes(api, articleHandler, requireAuth, server.RequireRoles(server.RoleWriter, server.RoleStaff, server.RoleEditor, server.RoleSuperAdmin, server.RoleAdmin))
 		media.RegisterRoutes(api.Group("", requireAuth), mediaHandler)
 		activity.RegisterRoutes(api.Group("", requireAuth), activityHandler)
 		comment.RegisterRoutes(api, commentHandler)
 		dashboard.RegisterRoutes(api, dashboardHandler, false)
-		admin := api.Group("/admin", requireAuth, server.RequireRoles(server.RoleEditor, server.RoleSuperAdmin, server.Role("admin")))
+		admin := api.Group("/admin", requireAuth, adminRoles)
 		dashboard.RegisterAdminRoutes(admin, dashboardHandler)
 		community.Register(api, db, requireAuth)
+		professor.RegisterRoutes(api, professorHandler, requireAuth, adminRoles)
 	}
 }

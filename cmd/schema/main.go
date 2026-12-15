@@ -18,6 +18,7 @@ import (
 	"github.com/artsgoz/artsgoz-backend/internal/dashboard"
 	"github.com/artsgoz/artsgoz-backend/internal/platform/config"
 	"github.com/artsgoz/artsgoz-backend/internal/platform/postgres"
+	"github.com/artsgoz/artsgoz-backend/internal/professor"
 	"github.com/artsgoz/artsgoz-backend/internal/user"
 )
 
@@ -56,6 +57,7 @@ func run() error {
 		&user.User{},
 		&article.Article{}, &article.Category{}, &article.ActivityLog{}, &article.Tag{},
 		&community.FAQ{}, &community.Contact{}, &community.Review{},
+		&professor.Department{}, &professor.Professor{},
 		&comment.Comment{}, &activity.ActivityLog{}, &dashboard.TrafficRecord{},
 	); err != nil {
 		return fmt.Errorf("synchronize schema: %w", err)
