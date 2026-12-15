@@ -60,13 +60,6 @@ func RegisterRoutes(api *gin.RouterGroup, h *Handler, requireAuth gin.HandlerFun
 	admin.PATCH("/contacts/:id/status", h.UpdateContact)
 	admin.DELETE("/contacts/:id", h.DeleteContact)
 
-	// Reviews
-	api.POST("/reviews", requireAuth, h.CreateReview)
-	api.GET("/reviews", h.ListPublicReviews)
-	admin.GET("/reviews", h.ListAdminReviews)
-	admin.PUT("/reviews/:id/approve", h.ApproveReview)
-	admin.DELETE("/reviews/:id", h.DeleteReview)
-
 	// Aksornsara Admin Tags & Comment Moderation
 	admin.GET("/tags", h.ListAdminTags)
 	admin.GET("/comments", h.ListAdminComments)

@@ -12,12 +12,14 @@ import (
 
 	"path/filepath"
 
+	"github.com/artsgoz/artsgoz-backend/internal/academic"
 	"github.com/artsgoz/artsgoz-backend/internal/activity"
 	"github.com/artsgoz/artsgoz-backend/internal/article"
 	"github.com/artsgoz/artsgoz-backend/internal/auth"
 	"github.com/artsgoz/artsgoz-backend/internal/comment"
 	"github.com/artsgoz/artsgoz-backend/internal/community"
 	"github.com/artsgoz/artsgoz-backend/internal/dashboard"
+	"github.com/artsgoz/artsgoz-backend/internal/internship"
 	"github.com/artsgoz/artsgoz-backend/internal/media"
 	"github.com/artsgoz/artsgoz-backend/internal/platform/config"
 	"github.com/artsgoz/artsgoz-backend/internal/platform/postgres"
@@ -113,8 +115,11 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 	dashboardHandler := dashboard.NewHandler(dashboard.NewService(dashboard.NewGormRepository(db), commentRepository, activityService))
 	articleHandler := article.NewHandler(article.NewService(article.NewGormRepository(db)))
 	professorHandler := professor.NewHandler(professor.NewService(professor.NewGormRepository(db)))
+	academicHandler := academic.NewHandler(academic.NewService(academic.NewGormRepository(db)))
+	internshipHandler := internship.NewHandler(internship.NewService(internship.NewGormRepository(db)))
 	communityHandler := community.NewHandler(community.NewService(community.NewGormRepository(db)), db)
 	contactRateLimit := server.RateLimit(5, 10*time.Minute)
+	reviewRateLimit := server.RateLimit(5, 10*time.Minute)
 	adminRoles := server.RequireRoles(server.RoleEditor, server.RoleStaff, server.RoleSuperAdmin, server.RoleAdmin)
 	var storage media.StorageProvider = media.NewLocalStorageProvider(cfg.UploadDir, cfg.UploadBaseURL)
 	if cfg.StorageBucket != "" {
@@ -138,5 +143,11 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 			ContactRateLimit: contactRateLimit,
 		})
 		professor.RegisterRoutes(api, professorHandler, requireAuth, adminRoles)
+		academic.RegisterRoutes(api, academicHandler, requireAuth, adminRoles)
+		internship.RegisterRoutes(api, internshipHandler, requireAuth, internship.RouteOptions{
+			OptionalAuth:     optionalAuth,
+			AdminMiddlewares: []gin.HandlerFunc{requireAuth, adminRoles},
+			ReviewRateLimit:  reviewRateLimit,
+		})
 	}
 }

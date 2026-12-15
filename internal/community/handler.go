@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/artsgoz/artsgoz-backend/internal/article"
 	"github.com/artsgoz/artsgoz-backend/internal/comment"
@@ -194,61 +193,6 @@ func (h *Handler) DeleteContact(c *gin.Context) {
 		return
 	}
 	success(c, http.StatusOK, nil)
-}
-
-// --- Reviews (Baseline preserved until internship module migration) ---
-
-func (h *Handler) CreateReview(c *gin.Context) {
-	var input Review
-	if c.ShouldBindJSON(&input) != nil {
-		failure(c, http.StatusBadRequest, "company, role, and content are required")
-		return
-	}
-	input.ID = uuid.NewString()
-	input.Status = "pending"
-	input.Author = c.GetString("username")
-	input.Date = time.Now().UTC().Format("2006-01-02")
-	input.CreatedAt = time.Now().UTC()
-	input.UpdatedAt = input.CreatedAt
-	if result(c, h.db.WithContext(c.Request.Context()).Create(&input)) {
-		success(c, http.StatusCreated, gin.H{"id": input.ID})
-	}
-}
-
-func (h *Handler) ListPublicReviews(c *gin.Context) {
-	items := []Review{}
-	if err := h.db.WithContext(c.Request.Context()).Where("status = ?", "approved").Find(&items).Error; err != nil {
-		failure(c, http.StatusInternalServerError, "failed to list reviews")
-		return
-	}
-	success(c, http.StatusOK, items)
-}
-
-func (h *Handler) ListAdminReviews(c *gin.Context) {
-	items := []Review{}
-	if err := h.db.WithContext(c.Request.Context()).Order("created_at DESC").Find(&items).Error; err != nil {
-		failure(c, http.StatusInternalServerError, "failed to list reviews")
-		return
-	}
-	success(c, http.StatusOK, items)
-}
-
-func (h *Handler) ApproveReview(c *gin.Context) {
-	if !validID(c) {
-		return
-	}
-	if result(c, h.db.WithContext(c.Request.Context()).Model(&Review{}).Where("id = ?", c.Param("id")).Update("status", "approved")) {
-		success(c, http.StatusOK, nil)
-	}
-}
-
-func (h *Handler) DeleteReview(c *gin.Context) {
-	if !validID(c) {
-		return
-	}
-	if result(c, h.db.WithContext(c.Request.Context()).Where("id = ?", c.Param("id")).Delete(&Review{})) {
-		success(c, http.StatusOK, nil)
-	}
 }
 
 // --- Aksornsara Admin Tags & Comment Moderation (Preserved) ---
