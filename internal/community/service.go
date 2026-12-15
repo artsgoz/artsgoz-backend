@@ -19,10 +19,30 @@ var (
 )
 
 var validContactStatuses = map[string]bool{
-	"pending":  true,
-	"replied":  true,
-	"resolved": true,
-	"closed":   true,
+	"pending":     true,
+	"in_progress": true,
+	"replied":     true,
+	"resolved":    true,
+	"closed":      true,
+}
+
+// ParseContactCategory normalizes canonical slugs and Thai/English UI labels
+// into a validated contact category value.
+func ParseContactCategory(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "general", "ทั่วไป":
+		return "general", nil
+	case "registration", "ลงทะเบียนเรียน":
+		return "registration", nil
+	case "academic_tracker", "tracker", "academic tracker":
+		return "academic_tracker", nil
+	case "website", "เกี่ยวกับเว็บไซต์":
+		return "website", nil
+	case "other", "อื่นๆ", "อื่น ๆ":
+		return "other", nil
+	default:
+		return "", fmt.Errorf("%w: invalid category; allowed: general, registration, academic_tracker, website, other", ErrValidation)
+	}
 }
 
 type Service struct {
@@ -132,12 +152,15 @@ func (s *Service) DeleteFAQ(ctx context.Context, id string) error {
 func (s *Service) SubmitContact(ctx context.Context, input SubmitContactInput) (*Contact, error) {
 	name := strings.TrimSpace(input.Name)
 	email := strings.ToLower(strings.TrimSpace(input.Email))
-	category := strings.TrimSpace(input.Category)
 	message := strings.TrimSpace(input.Message)
 	studentID := strings.TrimSpace(input.StudentID)
 
-	if name == "" || email == "" || category == "" || message == "" {
+	if name == "" || email == "" || strings.TrimSpace(input.Category) == "" || message == "" {
 		return nil, fmt.Errorf("%w: name, email, category, and message are required", ErrValidation)
+	}
+	category, err := ParseContactCategory(input.Category)
+	if err != nil {
+		return nil, err
 	}
 	if utf8.RuneCountInString(name) > 255 {
 		return nil, fmt.Errorf("%w: name must be at most 255 characters", ErrValidation)
@@ -151,16 +174,23 @@ func (s *Service) SubmitContact(ctx context.Context, input SubmitContactInput) (
 	if addr, err := mail.ParseAddress(email); err != nil || addr.Address != email {
 		return nil, fmt.Errorf("%w: invalid email address", ErrValidation)
 	}
-	if utf8.RuneCountInString(category) > 100 {
-		return nil, fmt.Errorf("%w: category must be at most 100 characters", ErrValidation)
-	}
 	if utf8.RuneCountInString(message) > 2000 {
 		return nil, fmt.Errorf("%w: message must be at most 2000 characters", ErrValidation)
+	}
+
+	var userID *string
+	if input.UserID != nil {
+		if trimmed := strings.TrimSpace(*input.UserID); trimmed != "" {
+			if _, err := uuid.Parse(trimmed); err == nil {
+				userID = &trimmed
+			}
+		}
 	}
 
 	now := time.Now().UTC()
 	item := &Contact{
 		ID:        uuid.NewString(),
+		UserID:    userID,
 		Name:      name,
 		StudentID: studentID,
 		Email:     email,
@@ -168,6 +198,7 @@ func (s *Service) SubmitContact(ctx context.Context, input SubmitContactInput) (
 		Message:   message,
 		Status:    "pending",
 		Reply:     "",
+		AdminNote: "",
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
@@ -189,9 +220,16 @@ func (s *Service) ListContacts(ctx context.Context, filter ContactListFilter) (*
 	}
 	if st := strings.ToLower(strings.TrimSpace(filter.Status)); st != "" {
 		if !validContactStatuses[st] {
-			return nil, fmt.Errorf("%w: invalid status; allowed: pending, replied, resolved, closed", ErrValidation)
+			return nil, fmt.Errorf("%w: invalid status; allowed: pending, in_progress, replied, resolved, closed", ErrValidation)
 		}
 		filter.Status = st
+	}
+	if cat := strings.TrimSpace(filter.Category); cat != "" {
+		parsed, err := ParseContactCategory(cat)
+		if err != nil {
+			return nil, err
+		}
+		filter.Category = parsed
 	}
 
 	items, total, err := s.repo.ListContacts(ctx, filter)
@@ -236,24 +274,58 @@ func (s *Service) UpdateContact(ctx context.Context, id string, input UpdateCont
 	}
 	status := strings.ToLower(strings.TrimSpace(input.Status))
 	if !validContactStatuses[status] {
-		return fmt.Errorf("%w: invalid status; allowed: pending, replied, resolved, closed", ErrValidation)
+		return fmt.Errorf("%w: invalid status; allowed: pending, in_progress, replied, resolved, closed", ErrValidation)
 	}
-	var reply *string
+
+	params := ContactUpdateParams{Status: status}
 	if input.Reply != nil {
 		trimmed := strings.TrimSpace(*input.Reply)
 		if utf8.RuneCountInString(trimmed) > 4000 {
 			return fmt.Errorf("%w: reply must be at most 4000 characters", ErrValidation)
 		}
-		reply = &trimmed
+		params.Reply = &trimmed
 	}
-	return s.repo.UpdateContact(ctx, id, status, reply)
+	if input.AdminNote != nil {
+		trimmed := strings.TrimSpace(*input.AdminNote)
+		if utf8.RuneCountInString(trimmed) > 2000 {
+			return fmt.Errorf("%w: adminNote must be at most 2000 characters", ErrValidation)
+		}
+		params.AdminNote = &trimmed
+	}
+	if input.HandledBy != nil {
+		if trimmed := strings.TrimSpace(*input.HandledBy); trimmed != "" {
+			if _, err := uuid.Parse(trimmed); err == nil {
+				params.HandledBy = &trimmed
+			}
+		}
+	}
+
+	switch status {
+	case "resolved":
+		now := time.Now().UTC()
+		params.SetResolvedAt = true
+		params.ResolvedAt = &now
+	case "pending", "in_progress":
+		params.SetResolvedAt = true
+		params.ResolvedAt = nil
+	}
+
+	return s.repo.UpdateContact(ctx, id, params)
 }
 
-func (s *Service) DeleteContact(ctx context.Context, id string) error {
+func (s *Service) DeleteContact(ctx context.Context, id string, handledBy ...string) error {
 	if _, err := uuid.Parse(id); err != nil {
 		return fmt.Errorf("%w: invalid ID", ErrValidation)
 	}
-	return s.repo.DeleteContact(ctx, id)
+	var adminID *string
+	if len(handledBy) > 0 {
+		if trimmed := strings.TrimSpace(handledBy[0]); trimmed != "" {
+			if _, err := uuid.Parse(trimmed); err == nil {
+				adminID = &trimmed
+			}
+		}
+	}
+	return s.repo.DeleteContact(ctx, id, adminID)
 }
 
 func cleanTags(tags []string) []string {

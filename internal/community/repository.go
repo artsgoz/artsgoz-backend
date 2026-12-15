@@ -9,6 +9,15 @@ import (
 	"gorm.io/gorm"
 )
 
+type ContactUpdateParams struct {
+	Status          string
+	Reply           *string
+	AdminNote       *string
+	HandledBy       *string
+	SetResolvedAt   bool
+	ResolvedAt      *time.Time
+}
+
 type Repository interface {
 	ListFAQs(ctx context.Context, query string, includeInactive bool) ([]FAQ, error)
 	FindFAQByID(ctx context.Context, id string) (*FAQ, error)
@@ -19,8 +28,8 @@ type Repository interface {
 	CreateContact(ctx context.Context, contact *Contact) error
 	ListContacts(ctx context.Context, filter ContactListFilter) ([]Contact, int64, error)
 	FindContactByID(ctx context.Context, id string) (*Contact, error)
-	UpdateContact(ctx context.Context, id string, status string, reply *string) error
-	DeleteContact(ctx context.Context, id string) error
+	UpdateContact(ctx context.Context, id string, params ContactUpdateParams) error
+	DeleteContact(ctx context.Context, id string, handledBy *string) error
 }
 
 type GormRepository struct {
@@ -123,13 +132,22 @@ func (r *GormRepository) FindContactByID(ctx context.Context, id string) (*Conta
 	return &item, nil
 }
 
-func (r *GormRepository) UpdateContact(ctx context.Context, id string, status string, reply *string) error {
+func (r *GormRepository) UpdateContact(ctx context.Context, id string, params ContactUpdateParams) error {
 	updates := map[string]any{
-		"status":     status,
+		"status":     params.Status,
 		"updated_at": time.Now().UTC(),
 	}
-	if reply != nil {
-		updates["reply"] = *reply
+	if params.Reply != nil {
+		updates["reply"] = *params.Reply
+	}
+	if params.AdminNote != nil {
+		updates["admin_note"] = *params.AdminNote
+	}
+	if params.HandledBy != nil {
+		updates["handled_by"] = *params.HandledBy
+	}
+	if params.SetResolvedAt {
+		updates["resolved_at"] = params.ResolvedAt
 	}
 	res := r.db.WithContext(ctx).Model(&Contact{}).Where("id = ?", id).Updates(updates)
 	if res.Error != nil {
@@ -141,8 +159,16 @@ func (r *GormRepository) UpdateContact(ctx context.Context, id string, status st
 	return nil
 }
 
-func (r *GormRepository) DeleteContact(ctx context.Context, id string) error {
-	res := r.db.WithContext(ctx).Where("id = ?", id).Delete(&Contact{})
+func (r *GormRepository) DeleteContact(ctx context.Context, id string, handledBy *string) error {
+	now := time.Now().UTC()
+	updates := map[string]any{
+		"deleted_at": now,
+		"updated_at": now,
+	}
+	if handledBy != nil {
+		updates["handled_by"] = *handledBy
+	}
+	res := r.db.WithContext(ctx).Model(&Contact{}).Where("id = ?", id).Updates(updates)
 	if res.Error != nil {
 		return res.Error
 	}

@@ -21,7 +21,7 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 		for _, route := range []struct{ method, path string }{
 			{"POST", "/auth/firebase"}, {"GET", "/articles"}, {"GET", "/articles/:id"}, {"POST", "/articles/:id/views"},
 			{"POST", "/contacts"}, {"GET", "/faqs"}, {"GET", "/admin/faqs"}, {"PUT", "/admin/faqs/:id"}, {"DELETE", "/admin/faqs/:id"},
-			{"GET", "/admin/contacts"}, {"GET", "/admin/contacts/:id"}, {"DELETE", "/admin/contacts/:id"},
+			{"GET", "/admin/contacts"}, {"GET", "/admin/contacts/:id"}, {"PUT", "/admin/contacts/:id"}, {"PATCH", "/admin/contacts/:id/status"}, {"DELETE", "/admin/contacts/:id"},
 			{"GET", "/departments"}, {"GET", "/professors"}, {"GET", "/professors/filters"}, {"GET", "/professors/:id"},
 			{"POST", "/admin/professors"}, {"GET", "/admin/professors/:id"}, {"PUT", "/admin/professors/:id"}, {"DELETE", "/admin/professors/:id"},
 			{"GET", "/me"}, {"GET", "/user/pdpa"}, {"POST", "/user/pdpa"},

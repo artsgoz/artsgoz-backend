@@ -125,6 +125,9 @@ func (h *Handler) SubmitContact(c *gin.Context) {
 		failure(c, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	if uid := c.GetString("user_id"); uid != "" {
+		input.UserID = &uid
+	}
 	item, err := h.svc.SubmitContact(c.Request.Context(), input)
 	if err != nil {
 		writeServiceError(c, err, "failed to submit contact")
@@ -175,6 +178,9 @@ func (h *Handler) UpdateContact(c *gin.Context) {
 		failure(c, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	if uid := c.GetString("user_id"); uid != "" {
+		input.HandledBy = &uid
+	}
 	if err := h.svc.UpdateContact(c.Request.Context(), c.Param("id"), input); err != nil {
 		writeServiceError(c, err, "failed to update contact")
 		return
@@ -183,7 +189,7 @@ func (h *Handler) UpdateContact(c *gin.Context) {
 }
 
 func (h *Handler) DeleteContact(c *gin.Context) {
-	if err := h.svc.DeleteContact(c.Request.Context(), c.Param("id")); err != nil {
+	if err := h.svc.DeleteContact(c.Request.Context(), c.Param("id"), c.GetString("user_id")); err != nil {
 		writeServiceError(c, err, "failed to delete contact")
 		return
 	}

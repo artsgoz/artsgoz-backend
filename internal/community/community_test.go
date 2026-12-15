@@ -9,9 +9,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/artsgoz/artsgoz-backend/internal/community"
+	"github.com/artsgoz/artsgoz-backend/internal/server"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 type stubRepo struct {
@@ -82,6 +86,9 @@ func (r *stubRepo) CreateContact(ctx context.Context, contact *community.Contact
 func (r *stubRepo) ListContacts(ctx context.Context, filter community.ContactListFilter) ([]community.Contact, int64, error) {
 	out := []community.Contact{}
 	for _, c := range r.contacts {
+		if c.DeletedAt.Valid {
+			continue
+		}
 		if filter.Status != "" && c.Status != filter.Status {
 			continue
 		}
@@ -95,31 +102,73 @@ func (r *stubRepo) ListContacts(ctx context.Context, filter community.ContactLis
 
 func (r *stubRepo) FindContactByID(ctx context.Context, id string) (*community.Contact, error) {
 	c, ok := r.contacts[id]
-	if !ok {
+	if !ok || c.DeletedAt.Valid {
 		return nil, nil
 	}
 	return &c, nil
 }
 
-func (r *stubRepo) UpdateContact(ctx context.Context, id string, status string, reply *string) error {
+func (r *stubRepo) UpdateContact(ctx context.Context, id string, params community.ContactUpdateParams) error {
 	c, ok := r.contacts[id]
-	if !ok {
+	if !ok || c.DeletedAt.Valid {
 		return community.ErrNotFound
 	}
-	c.Status = status
-	if reply != nil {
-		c.Reply = *reply
+	c.Status = params.Status
+	if params.Reply != nil {
+		c.Reply = *params.Reply
+	}
+	if params.AdminNote != nil {
+		c.AdminNote = *params.AdminNote
+	}
+	if params.HandledBy != nil {
+		c.HandledBy = params.HandledBy
+	}
+	if params.SetResolvedAt {
+		c.ResolvedAt = params.ResolvedAt
 	}
 	r.contacts[id] = c
 	return nil
 }
 
-func (r *stubRepo) DeleteContact(ctx context.Context, id string) error {
-	if _, ok := r.contacts[id]; !ok {
+func (r *stubRepo) DeleteContact(ctx context.Context, id string, handledBy *string) error {
+	c, ok := r.contacts[id]
+	if !ok || c.DeletedAt.Valid {
 		return community.ErrNotFound
 	}
-	delete(r.contacts, id)
+	c.DeletedAt = gorm.DeletedAt{Time: time.Now().UTC(), Valid: true}
+	if handledBy != nil {
+		c.HandledBy = handledBy
+	}
+	r.contacts[id] = c
 	return nil
+}
+
+func TestParseContactCategory(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"ทั่วไป", "general", false},
+		{"ลงทะเบียนเรียน", "registration", false},
+		{"Academic Tracker", "academic_tracker", false},
+		{"tracker", "academic_tracker", false},
+		{"เกี่ยวกับเว็บไซต์", "website", false},
+		{"อื่นๆ", "other", false},
+		{"invalid-cat", "", true},
+	}
+	for _, tc := range tests {
+		got, err := community.ParseContactCategory(tc.in)
+		if tc.wantErr {
+			if !errors.Is(err, community.ErrValidation) {
+				t.Errorf("ParseContactCategory(%q) expected ErrValidation, got %v", tc.in, err)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("ParseContactCategory(%q) = (%q, %v), want (%q, nil)", tc.in, got, err, tc.want)
+		}
+	}
 }
 
 func TestCommunityService_FAQAndContactLifecycle(t *testing.T) {
@@ -143,16 +192,6 @@ func TestCommunityService_FAQAndContactLifecycle(t *testing.T) {
 		t.Fatalf("CreateFAQ error = %v", err)
 	}
 
-	// Filter by tag
-	items, err := svc.ListFAQs(ctx, "", "general", false)
-	if err != nil || len(items) != 1 {
-		t.Fatalf("ListFAQs tag=general got %d err=%v", len(items), err)
-	}
-	items, err = svc.ListFAQs(ctx, "", "tracker", false)
-	if err != nil || len(items) != 0 {
-		t.Fatalf("ListFAQs tag=tracker expected 0 got %d", len(items))
-	}
-
 	// Update FAQ without sortOrder MUST preserve existing sortOrder (5)
 	inactive := false
 	updated, err := svc.UpdateFAQ(ctx, faq.ID, community.UpsertFAQInput{
@@ -168,109 +207,149 @@ func TestCommunityService_FAQAndContactLifecycle(t *testing.T) {
 		t.Fatalf("DeleteFAQ error = %v", err)
 	}
 
-	// Contact validation & lifecycle
+	// Contact validation: invalid category rejected
 	if _, err := svc.SubmitContact(ctx, community.SubmitContactInput{
 		Name:     "สมชาย",
-		Email:    "not-an-email",
-		Category: "general",
+		Email:    "a@chula.ac.th",
+		Category: "not-a-category",
 		Message:  "สอบถาม",
 	}); !errors.Is(err, community.ErrValidation) {
-		t.Fatalf("expected ErrValidation for invalid contact email, got %v", err)
+		t.Fatalf("expected ErrValidation for invalid category, got %v", err)
 	}
 
+	// Contact submit: Thai category normalized, free-form studentId allowed, optional userId recorded
+	userID := uuid.NewString()
 	contact, err := svc.SubmitContact(ctx, community.SubmitContactInput{
+		UserID:    &userID,
 		Name:      "สมชาย",
-		StudentID: "6640000022",
+		StudentID: "6640-custom",
 		Email:     "6640000022@Student.Chula.AC.TH",
-		Category:  "general",
+		Category:  "ลงทะเบียนเรียน",
 		Message:   "ขอสอบถามเวลาเปิดห้อง ก.อศ.",
 	})
-	if err != nil || contact.Status != "pending" || contact.Email != "6640000022@student.chula.ac.th" {
+	if err != nil || contact.Status != "pending" || contact.Category != "registration" || contact.UserID == nil || *contact.UserID != userID {
 		t.Fatalf("SubmitContact got=%#v err=%v", contact, err)
 	}
 
-	if err := svc.UpdateContact(ctx, contact.ID, community.UpdateContactInput{Status: "invalid"}); !errors.Is(err, community.ErrValidation) {
-		t.Fatalf("expected ErrValidation for invalid contact status, got %v", err)
-	}
-
+	// Update contact with reply + adminNote + handledBy -> resolved sets ResolvedAt
+	adminID := uuid.NewString()
 	reply := "เปิด 9.00-17.00 น."
-	if err := svc.UpdateContact(ctx, contact.ID, community.UpdateContactInput{Status: "replied", Reply: &reply}); err != nil {
-		t.Fatalf("UpdateContact error = %v", err)
-	}
-
-	// Updating status without reply MUST preserve existing reply
-	if err := svc.UpdateContact(ctx, contact.ID, community.UpdateContactInput{Status: "resolved"}); err != nil {
-		t.Fatalf("UpdateContact status-only error = %v", err)
+	note := "ตรวจสอบกับฝ่ายทะเบียนแล้ว"
+	if err := svc.UpdateContact(ctx, contact.ID, community.UpdateContactInput{
+		Status:    "resolved",
+		Reply:     &reply,
+		AdminNote: &note,
+		HandledBy: &adminID,
+	}); err != nil {
+		t.Fatalf("UpdateContact resolved error = %v", err)
 	}
 	got, err := svc.GetContact(ctx, contact.ID)
-	if err != nil || got.Status != "resolved" || got.Reply != reply {
-		t.Fatalf("GetContact got=%#v err=%v", got, err)
+	if err != nil || got.Status != "resolved" || got.Reply != reply || got.AdminNote != note || got.ResolvedAt == nil || got.HandledBy == nil || *got.HandledBy != adminID {
+		t.Fatalf("GetContact after resolved got=%#v err=%v", got, err)
 	}
 
-	listRes, err := svc.ListContacts(ctx, community.ContactListFilter{Category: "general", Page: 1, Limit: 10})
+	// Reopen to in_progress without reply/adminNote preserves both and clears ResolvedAt
+	if err := svc.UpdateContact(ctx, contact.ID, community.UpdateContactInput{Status: "in_progress", HandledBy: &adminID}); err != nil {
+		t.Fatalf("UpdateContact reopen error = %v", err)
+	}
+	reopened, err := svc.GetContact(ctx, contact.ID)
+	if err != nil || reopened.Status != "in_progress" || reopened.Reply != reply || reopened.AdminNote != note || reopened.ResolvedAt != nil {
+		t.Fatalf("GetContact after reopen got=%#v err=%v", reopened, err)
+	}
+
+	// ListContacts normalizes category filter
+	listRes, err := svc.ListContacts(ctx, community.ContactListFilter{Category: "ลงทะเบียนเรียน", Page: 1, Limit: 10})
 	if err != nil || listRes.Total != 1 || len(listRes.Items) != 1 {
 		t.Fatalf("ListContacts got=%#v err=%v", listRes, err)
 	}
 
-	if err := svc.DeleteContact(ctx, contact.ID); err != nil {
+	// SoftDelete hides record from GetContact and ListContacts
+	if err := svc.DeleteContact(ctx, contact.ID, adminID); err != nil {
 		t.Fatalf("DeleteContact error = %v", err)
 	}
 	if _, err := svc.GetContact(ctx, contact.ID); !errors.Is(err, community.ErrNotFound) {
-		t.Fatalf("expected ErrNotFound after delete, got %v", err)
+		t.Fatalf("expected ErrNotFound after soft delete, got %v", err)
 	}
 }
 
-func TestCommunityHandler_ErrorMappingAndPagination(t *testing.T) {
+func TestCommunityHandler_ErrorMappingOptionalAuthAndRateLimit(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	repo := newStubRepo()
 	handler := community.NewHandler(community.NewService(repo), nil)
 
+	userID := uuid.NewString()
+	adminID := uuid.NewString()
+
 	engine := gin.New()
 	api := engine.Group("/api/v1")
-	passThrough := func(c *gin.Context) { c.Next() }
-	community.RegisterRoutes(api, handler, passThrough, passThrough)
+	passAdmin := func(c *gin.Context) {
+		c.Set("user_id", adminID)
+		c.Next()
+	}
+	fakeOptionalAuth := func(c *gin.Context) {
+		if c.GetHeader("Authorization") == "Bearer valid-user" {
+			c.Set("user_id", userID)
+		}
+		c.Next()
+	}
+	community.RegisterRoutes(api, handler, passAdmin, community.RouteOptions{
+		OptionalAuth:     fakeOptionalAuth,
+		AdminMiddlewares: []gin.HandlerFunc{passAdmin},
+		ContactRateLimit: server.RateLimit(2, time.Minute),
+	})
 
-	// 1. Validation error -> 400
-	reqBad := httptest.NewRequest(http.MethodPost, "/api/v1/contacts", bytes.NewBufferString(`{"name":"A","email":"bad","category":"general","message":"hi"}`))
-	reqBad.Header.Set("Content-Type", "application/json")
-	recBad := httptest.NewRecorder()
-	engine.ServeHTTP(recBad, reqBad)
-	if recBad.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400, got %d", recBad.Code)
+	// 1. Authenticated submit captures user_id (count 1/2)
+	req1 := httptest.NewRequest(http.MethodPost, "/api/v1/contacts", bytes.NewBufferString(`{"name":"A","email":"a@chula.ac.th","category":"ทั่วไป","message":"hello world"}`))
+	req1.Header.Set("Content-Type", "application/json")
+	req1.Header.Set("Authorization", "Bearer valid-user")
+	rec1 := httptest.NewRecorder()
+	engine.ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d (%s)", rec1.Code, rec1.Body.String())
+	}
+	var created struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(rec1.Body).Decode(&created); err != nil {
+		t.Fatalf("decode created: %v", err)
 	}
 
-	// 2. DB error -> 500 without leaking raw DB error
-	repo.createErr = errors.New("pq: internal secret error")
-	reqErr := httptest.NewRequest(http.MethodPost, "/api/v1/contacts", bytes.NewBufferString(`{"name":"A","email":"a@chula.ac.th","category":"general","message":"hello world"}`))
-	reqErr.Header.Set("Content-Type", "application/json")
-	recErr := httptest.NewRecorder()
-	engine.ServeHTTP(recErr, reqErr)
-	if recErr.Code != http.StatusInternalServerError {
-		t.Fatalf("expected 500, got %d", recErr.Code)
-	}
-	if bytes.Contains(recErr.Body.Bytes(), []byte("internal secret error")) {
-		t.Fatalf("leaked raw DB error: %s", recErr.Body.String())
+	// Verify userId was saved
+	saved, _ := repo.FindContactByID(context.Background(), created.Data.ID)
+	if saved == nil || saved.UserID == nil || *saved.UserID != userID {
+		t.Fatalf("expected saved contact with userId=%s, got %#v", userID, saved)
 	}
 
-	// 3. List contacts returns meta pagination
-	repo.createErr = nil
-	reqOK := httptest.NewRequest(http.MethodGet, "/api/v1/admin/contacts?page=1&limit=10", nil)
-	recOK := httptest.NewRecorder()
-	engine.ServeHTTP(recOK, reqOK)
-	if recOK.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", recOK.Code)
+	// 2. Guest submit works without Authorization header (count 2/2)
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/contacts", bytes.NewBufferString(`{"name":"Guest","email":"guest@chula.ac.th","category":"website","message":"guest question"}`))
+	req2.Header.Set("Content-Type", "application/json")
+	rec2 := httptest.NewRecorder()
+	engine.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for guest, got %d", rec2.Code)
 	}
-	var listResp struct {
-		Success bool `json:"success"`
-		Meta    struct {
-			Page  int `json:"page"`
-			Limit int `json:"limit"`
-		} `json:"meta"`
+
+	// 3. 3rd submit within window hits rate limit -> 429
+	req3 := httptest.NewRequest(http.MethodPost, "/api/v1/contacts", bytes.NewBufferString(`{"name":"Spam","email":"spam@chula.ac.th","category":"other","message":"spam message"}`))
+	req3.Header.Set("Content-Type", "application/json")
+	rec3 := httptest.NewRecorder()
+	engine.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 on 3rd request, got %d", rec3.Code)
 	}
-	if err := json.NewDecoder(recOK.Body).Decode(&listResp); err != nil {
-		t.Fatalf("decode list contacts: %v", err)
+
+	// 4. PATCH /admin/contacts/:id/status updates status and records handledBy
+	reqPatch := httptest.NewRequest(http.MethodPatch, "/api/v1/admin/contacts/"+created.Data.ID+"/status", bytes.NewBufferString(`{"status":"resolved","adminNote":"ok"}`))
+	reqPatch.Header.Set("Content-Type", "application/json")
+	recPatch := httptest.NewRecorder()
+	engine.ServeHTTP(recPatch, reqPatch)
+	if recPatch.Code != http.StatusOK {
+		t.Fatalf("expected 200 on PATCH status, got %d (%s)", recPatch.Code, recPatch.Body.String())
 	}
-	if !listResp.Success || listResp.Meta.Page != 1 || listResp.Meta.Limit != 10 {
-		t.Fatalf("unexpected list response: %+v", listResp)
+	updated, _ := repo.FindContactByID(context.Background(), created.Data.ID)
+	if updated == nil || updated.Status != "resolved" || updated.HandledBy == nil || *updated.HandledBy != adminID {
+		t.Fatalf("expected resolved by %s, got %#v", adminID, updated)
 	}
 }

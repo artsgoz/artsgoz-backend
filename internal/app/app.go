@@ -104,6 +104,7 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 	userRepo := user.NewGormRepository(db)
 	authService := auth.NewService(userRepo, firebaseClient)
 	requireAuth := auth.Middleware(authService)
+	optionalAuth := auth.OptionalMiddleware(authService)
 	userHandler := user.NewAdminHandler(user.NewAdminService(userRepo), cfg.UploadDir)
 	activityService := activity.NewService(activity.NewGormRepository(db))
 	activityHandler := activity.NewHandler(activityService)
@@ -113,6 +114,7 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 	articleHandler := article.NewHandler(article.NewService(article.NewGormRepository(db)))
 	professorHandler := professor.NewHandler(professor.NewService(professor.NewGormRepository(db)))
 	communityHandler := community.NewHandler(community.NewService(community.NewGormRepository(db)), db)
+	contactRateLimit := server.RateLimit(5, 10*time.Minute)
 	adminRoles := server.RequireRoles(server.RoleEditor, server.RoleStaff, server.RoleSuperAdmin, server.RoleAdmin)
 	var storage media.StorageProvider = media.NewLocalStorageProvider(cfg.UploadDir, cfg.UploadBaseURL)
 	if cfg.StorageBucket != "" {
@@ -130,7 +132,11 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 		dashboard.RegisterRoutes(api, dashboardHandler, false)
 		admin := api.Group("/admin", requireAuth, adminRoles)
 		dashboard.RegisterAdminRoutes(admin, dashboardHandler)
-		community.RegisterRoutes(api, communityHandler, requireAuth, requireAuth, adminRoles)
+		community.RegisterRoutes(api, communityHandler, requireAuth, community.RouteOptions{
+			OptionalAuth:     optionalAuth,
+			AdminMiddlewares: []gin.HandlerFunc{requireAuth, adminRoles},
+			ContactRateLimit: contactRateLimit,
+		})
 		professor.RegisterRoutes(api, professorHandler, requireAuth, adminRoles)
 	}
 }

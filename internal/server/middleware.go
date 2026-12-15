@@ -2,6 +2,8 @@ package server
 
 import (
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -72,4 +74,57 @@ func errorHandler() gin.HandlerFunc {
 
 func errorResponse(code, message string) gin.H {
 	return gin.H{"error": gin.H{"code": code, "message": message}}
+}
+
+type rateEntry struct {
+	count   int
+	resetAt time.Time
+}
+
+// RateLimit returns a per-IP fixed-window rate limiting middleware.
+func RateLimit(maxRequests int, window time.Duration) gin.HandlerFunc {
+	if maxRequests <= 0 || window <= 0 {
+		return func(c *gin.Context) { c.Next() }
+	}
+
+	var mu sync.Mutex
+	entries := make(map[string]*rateEntry)
+	lastCleanup := time.Now()
+
+	return func(c *gin.Context) {
+		now := time.Now()
+		ip := c.ClientIP()
+
+		mu.Lock()
+		if now.Sub(lastCleanup) >= window {
+			for k, e := range entries {
+				if now.After(e.resetAt) {
+					delete(entries, k)
+				}
+			}
+			lastCleanup = now
+		}
+
+		entry, ok := entries[ip]
+		if !ok || now.After(entry.resetAt) {
+			entries[ip] = &rateEntry{count: 1, resetAt: now.Add(window)}
+			mu.Unlock()
+			c.Next()
+			return
+		}
+
+		if entry.count >= maxRequests {
+			mu.Unlock()
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
+				"success": false,
+				"error":   gin.H{"code": "RATE_LIMITED", "message": "too many requests, please try again later"},
+				"message": "too many requests, please try again later",
+			})
+			return
+		}
+
+		entry.count++
+		mu.Unlock()
+		c.Next()
+	}
 }

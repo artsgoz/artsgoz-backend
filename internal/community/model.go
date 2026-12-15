@@ -1,6 +1,10 @@
 package community
 
-import "time"
+import (
+	"time"
+
+	"gorm.io/gorm"
+)
 
 type FAQ struct {
 	ID        string    `json:"id" gorm:"type:uuid;primaryKey"`
@@ -16,16 +20,21 @@ type FAQ struct {
 func (FAQ) TableName() string { return "faqs" }
 
 type Contact struct {
-	ID        string    `json:"id" gorm:"type:uuid;primaryKey"`
-	Name      string    `json:"name" gorm:"type:varchar(255);not null"`
-	StudentID string    `json:"studentId" gorm:"column:student_id;type:varchar(30);default:''"`
-	Email     string    `json:"email" gorm:"type:varchar(255);not null"`
-	Category  string    `json:"category" gorm:"type:varchar(100);not null"`
-	Message   string    `json:"message" gorm:"type:text;not null"`
-	Status    string    `json:"status" gorm:"type:varchar(30);not null;default:'pending'"`
-	Reply     string    `json:"reply" gorm:"type:text;default:''"`
-	CreatedAt time.Time `json:"createdAt" gorm:"column:created_at"`
-	UpdatedAt time.Time `json:"updatedAt" gorm:"column:updated_at"`
+	ID         string         `json:"id" gorm:"type:uuid;primaryKey"`
+	UserID     *string        `json:"userId,omitempty" gorm:"column:user_id;type:uuid"`
+	Name       string         `json:"name" gorm:"type:varchar(255);not null"`
+	StudentID  string         `json:"studentId" gorm:"column:student_id;type:varchar(30);default:''"`
+	Email      string         `json:"email" gorm:"type:varchar(255);not null"`
+	Category   string         `json:"category" gorm:"type:varchar(100);not null"`
+	Message    string         `json:"message" gorm:"type:text;not null"`
+	Status     string         `json:"status" gorm:"type:varchar(30);not null;default:'pending'"`
+	Reply      string         `json:"reply" gorm:"type:text;default:''"`
+	AdminNote  string         `json:"adminNote" gorm:"column:admin_note;type:text;default:''"`
+	HandledBy  *string        `json:"handledBy,omitempty" gorm:"column:handled_by;type:uuid"`
+	ResolvedAt *time.Time     `json:"resolvedAt,omitempty" gorm:"column:resolved_at"`
+	CreatedAt  time.Time      `json:"createdAt" gorm:"column:created_at"`
+	UpdatedAt  time.Time      `json:"updatedAt" gorm:"column:updated_at"`
+	DeletedAt  gorm.DeletedAt `json:"-" gorm:"column:deleted_at;index"`
 }
 
 func (Contact) TableName() string { return "contact_submissions" }
@@ -53,16 +62,19 @@ type UpsertFAQInput struct {
 }
 
 type SubmitContactInput struct {
-	Name      string `json:"name"`
-	StudentID string `json:"studentId"`
-	Email     string `json:"email"`
-	Category  string `json:"category"`
-	Message   string `json:"message"`
+	UserID    *string `json:"-"`
+	Name      string  `json:"name"`
+	StudentID string  `json:"studentId"`
+	Email     string  `json:"email"`
+	Category  string  `json:"category"`
+	Message   string  `json:"message"`
 }
 
 type UpdateContactInput struct {
-	Status string  `json:"status"`
-	Reply  *string `json:"reply"`
+	Status    string  `json:"status"`
+	Reply     *string `json:"reply"`
+	AdminNote *string `json:"adminNote"`
+	HandledBy *string `json:"-"`
 }
 
 type ContactListFilter struct {
