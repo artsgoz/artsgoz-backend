@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS articles (
     meta_description     TEXT,
     seo_meta_description TEXT,
     views_count          BIGINT NOT NULL DEFAULT 0,
-    references           TEXT NOT NULL DEFAULT '[]',
+    "references"         TEXT NOT NULL DEFAULT '[]',
     created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     deleted_at           TIMESTAMPTZ
