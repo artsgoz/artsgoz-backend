@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/artsgoz/artsgoz-backend/internal/audit"
 	"github.com/artsgoz/artsgoz-backend/internal/internship"
 	"github.com/artsgoz/artsgoz-backend/internal/server"
 	"github.com/gin-gonic/gin"
@@ -214,5 +215,81 @@ func TestInternshipHandler_PublicIsolationOptionalAuthAndPartialUpdate(t *testin
 	publicRouter.ServeHTTP(rec, req)
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("3rd POST /reviews rate limit: got %d want 429", rec.Code)
+	}
+}
+
+type stubAuditRepo struct {
+	logs []audit.AuditLog
+}
+
+func (r *stubAuditRepo) Create(_ context.Context, entry *audit.AuditLog) error {
+	r.logs = append(r.logs, *entry)
+	return nil
+}
+
+func (r *stubAuditRepo) List(_ context.Context, _ audit.ListFilter) ([]audit.AuditLog, int64, error) {
+	return r.logs, int64(len(r.logs)), nil
+}
+
+func (r *stubAuditRepo) GetOverviewCounts(_ context.Context) (*audit.GozDashboardOverview, error) {
+	return &audit.GozDashboardOverview{}, nil
+}
+
+func TestInternshipHandler_RecordsAuditLogsOnModeration(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repo := newStubRepo()
+	svc := internship.NewService(repo)
+	auditRepo := &stubAuditRepo{}
+	auditSvc := audit.NewService(auditRepo)
+
+	userID := uuid.NewString()
+	rev, err := svc.CreateReview(context.Background(), userID, "student1", internship.CreateReviewInput{
+		Company: "Audit Co",
+		Role:    "Intern",
+		Content: "Great mentorship!",
+		Rating:  5,
+	})
+	if err != nil {
+		t.Fatalf("CreateReview: %v", err)
+	}
+
+	r := gin.New()
+	api := r.Group("/api/v1")
+	requireAuth := func(c *gin.Context) {
+		c.Set("user_id", userID)
+		c.Set("username", "admin1")
+		c.Set("user_role", "admin")
+		c.Next()
+	}
+	h := internship.NewHandler(svc, auditSvc)
+	internship.RegisterRoutes(api, h, requireAuth, internship.RouteOptions{
+		AdminMiddlewares: []gin.HandlerFunc{requireAuth, server.RequireRoles(server.RoleAdmin)},
+	})
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/admin/reviews/"+rev.ID+"/approve", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("approve review: got %d want 200", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/admin/reviews/"+rev.ID+"/reject", strings.NewReader(`{"reason":"ข้อมูลไม่ครบ"}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reject review: got %d want 200", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/v1/admin/reviews/"+rev.ID, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete review: got %d want 200", rec.Code)
+	}
+
+	if len(auditRepo.logs) != 3 {
+		t.Fatalf("expected 3 audit logs (approve, reject, delete), got %d", len(auditRepo.logs))
+	}
+	if auditRepo.logs[0].Status != "approved" || auditRepo.logs[1].Status != "denied" || auditRepo.logs[1].Detail != "ข้อมูลไม่ครบ" || auditRepo.logs[2].EntityType != "review" {
+		t.Fatalf("unexpected audit log entries: %#v", auditRepo.logs)
 	}
 }

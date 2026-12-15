@@ -33,6 +33,11 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 			{"POST", "/internships/:id/bookmark"}, {"DELETE", "/internships/:id/bookmark"},
 			{"GET", "/admin/internships"}, {"GET", "/admin/internships/:id"}, {"POST", "/admin/internships"}, {"PUT", "/admin/internships/:id"}, {"DELETE", "/admin/internships/:id"},
 			{"GET", "/reviews"}, {"POST", "/reviews"}, {"GET", "/admin/reviews"}, {"PUT", "/admin/reviews/:id/approve"}, {"PUT", "/admin/reviews/:id/reject"}, {"DELETE", "/admin/reviews/:id"},
+			{"GET", "/documents"}, {"GET", "/documents/:id"}, {"GET", "/documents/bookmarks"}, {"POST", "/documents/:id/bookmark"}, {"DELETE", "/documents/:id/bookmark"},
+			{"GET", "/admin/documents"}, {"GET", "/admin/documents/:id"}, {"POST", "/admin/documents"}, {"PUT", "/admin/documents/:id"}, {"DELETE", "/admin/documents/:id"},
+			{"GET", "/clubs"}, {"GET", "/clubs/:id"},
+			{"GET", "/admin/clubs"}, {"GET", "/admin/clubs/:id"}, {"POST", "/admin/clubs"}, {"PUT", "/admin/clubs/:id"}, {"DELETE", "/admin/clubs/:id"},
+			{"GET", "/admin/audit-logs"}, {"GET", "/admin/audit-logs/export"}, {"GET", "/admin/goz-overview"}, {"GET", "/admin/goz-overview/export"},
 			{"GET", "/admin/comments"}, {"PATCH", "/admin/comments/:id"}, {"GET", "/admin/tags"},
 			{"POST", "/admin/media/upload"}, {"GET", "/admin/dashboard/stats"}, {"GET", "/admin/users"},
 		} {
@@ -43,7 +48,8 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 		for _, path := range []string{
 			"/admin/users", "/admin/articles", "/admin/contacts", "/admin/faqs",
 			"/admin/professors", "/admin/internships", "/admin/reviews", "/admin/dashboard/stats",
-			"/user/pdpa", "/credit-tracking/profile", "/credit-tracking/subjects", "/internships/bookmarks",
+			"/admin/documents", "/admin/clubs", "/admin/audit-logs", "/admin/goz-overview",
+			"/user/pdpa", "/credit-tracking/profile", "/credit-tracking/subjects", "/internships/bookmarks", "/documents/bookmarks",
 		} {
 			request := httptest.NewRequest(http.MethodGet, prefix+path, nil)
 			request.Header.Set("X-User-Role", "editor")
