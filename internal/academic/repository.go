@@ -20,6 +20,7 @@ type Repository interface {
 	FindSectionByID(ctx context.Context, sectionID string) (*SectionCurriculum, error)
 	DepartmentExists(ctx context.Context, departmentID string) (bool, error)
 	CreateCurriculum(ctx context.Context, c *Curriculum) error
+	UpdateCurriculum(ctx context.Context, c *Curriculum) error
 	CreateSectionCurriculum(ctx context.Context, s *SectionCurriculum) error
 	CreateCourse(ctx context.Context, course *Course, sc *SectionCourse) error
 
@@ -141,6 +142,17 @@ func (r *GormRepository) DepartmentExists(ctx context.Context, departmentID stri
 
 func (r *GormRepository) CreateCurriculum(ctx context.Context, c *Curriculum) error {
 	if err := r.db.WithContext(ctx).Create(c).Error; err != nil {
+		if isUniqueViolation(err) {
+			return ErrConflict
+		}
+		return err
+	}
+	return nil
+}
+
+func (r *GormRepository) UpdateCurriculum(ctx context.Context, c *Curriculum) error {
+	c.UpdatedAt = time.Now().UTC()
+	if err := r.db.WithContext(ctx).Save(c).Error; err != nil {
 		if isUniqueViolation(err) {
 			return ErrConflict
 		}

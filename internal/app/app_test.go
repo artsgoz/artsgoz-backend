@@ -25,7 +25,7 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 			{"GET", "/departments"}, {"GET", "/professors"}, {"GET", "/professors/filters"}, {"GET", "/professors/:id"},
 			{"POST", "/admin/professors"}, {"GET", "/admin/professors/:id"}, {"PUT", "/admin/professors/:id"}, {"DELETE", "/admin/professors/:id"},
 			{"GET", "/curricula"}, {"GET", "/curricula/:id"},
-			{"POST", "/admin/curricula"}, {"POST", "/admin/curricula/:id/sections"}, {"POST", "/admin/courses"},
+			{"POST", "/admin/curricula"}, {"PUT", "/admin/curricula/:id"}, {"POST", "/admin/curricula/:id/sections"}, {"POST", "/admin/courses"},
 			{"GET", "/credit-tracking/profile"}, {"PUT", "/credit-tracking/profile"}, {"GET", "/credit-tracking/subjects"},
 			{"PUT", "/credit-tracking/subjects/:courseId"}, {"POST", "/credit-tracking/subjects/custom"}, {"DELETE", "/credit-tracking/subjects/custom/:courseId"},
 			{"GET", "/me"}, {"GET", "/user/pdpa"}, {"POST", "/user/pdpa"},
@@ -38,6 +38,9 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 			{"GET", "/clubs"}, {"GET", "/clubs/:id"},
 			{"GET", "/admin/clubs"}, {"GET", "/admin/clubs/:id"}, {"POST", "/admin/clubs"}, {"PUT", "/admin/clubs/:id"}, {"DELETE", "/admin/clubs/:id"},
 			{"GET", "/admin/audit-logs"}, {"GET", "/admin/audit-logs/export"}, {"GET", "/admin/goz-overview"}, {"GET", "/admin/goz-overview/export"},
+			{"GET", "/banners"}, {"GET", "/admin/banners"}, {"POST", "/admin/banners"}, {"PUT", "/admin/banners/:id"}, {"DELETE", "/admin/banners/:id"},
+			{"GET", "/events"}, {"GET", "/admin/events"}, {"POST", "/admin/events"}, {"PUT", "/admin/events/:id"}, {"DELETE", "/admin/events/:id"}, {"POST", "/admin/events/sync-google"},
+			{"GET", "/about"}, {"GET", "/admin/about"}, {"PUT", "/admin/about"},
 			{"GET", "/admin/comments"}, {"PATCH", "/admin/comments/:id"}, {"GET", "/admin/tags"},
 			{"POST", "/admin/media/upload"}, {"GET", "/admin/dashboard/stats"}, {"GET", "/admin/users"},
 		} {
@@ -49,6 +52,7 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 			"/admin/users", "/admin/articles", "/admin/contacts", "/admin/faqs",
 			"/admin/professors", "/admin/internships", "/admin/reviews", "/admin/dashboard/stats",
 			"/admin/documents", "/admin/clubs", "/admin/audit-logs", "/admin/goz-overview",
+			"/admin/banners", "/admin/events", "/admin/about",
 			"/user/pdpa", "/credit-tracking/profile", "/credit-tracking/subjects", "/internships/bookmarks", "/documents/bookmarks",
 		} {
 			request := httptest.NewRequest(http.MethodGet, prefix+path, nil)

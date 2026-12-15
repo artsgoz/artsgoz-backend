@@ -34,6 +34,7 @@ func RegisterRoutes(router *gin.RouterGroup, handler *Handler, requireAuth gin.H
 	admin := router.Group("/admin", adminMiddlewares...)
 	{
 		admin.POST("/curricula", handler.CreateCurriculum)
+		admin.PUT("/curricula/:id", handler.UpdateCurriculum)
 		admin.POST("/curricula/:id/sections", handler.CreateSection)
 		admin.POST("/courses", handler.CreateCourse)
 	}

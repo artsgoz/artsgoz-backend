@@ -124,6 +124,11 @@ func (r *stubRepo) CreateCurriculum(ctx context.Context, c *academic.Curriculum)
 	return nil
 }
 
+func (r *stubRepo) UpdateCurriculum(ctx context.Context, c *academic.Curriculum) error {
+	r.curricula[c.ID] = c
+	return nil
+}
+
 func (r *stubRepo) CreateSectionCurriculum(ctx context.Context, s *academic.SectionCurriculum) error {
 	return nil
 }

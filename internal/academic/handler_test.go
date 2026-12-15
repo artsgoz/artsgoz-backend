@@ -194,4 +194,14 @@ func TestAcademicHandler_ValidationSecurityAndErrorMapping(t *testing.T) {
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("admin duplicate POST /admin/curricula: got %d want 409 body=%s", rec.Code, rec.Body.String())
 	}
+
+	// 9. Admin partial PUT /admin/curricula/:id updates name & credits while preserving code
+	repo.createCurriculumErr = nil
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPut, "/api/v1/admin/curricula/"+currID, strings.NewReader(`{"name":"หลักสูตรเอกภาษาไทย ปรับปรุง","total_credits":129}`))
+	req.Header.Set("Content-Type", "application/json")
+	adminRouter.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "หลักสูตรเอกภาษาไทย ปรับปรุง") || !strings.Contains(rec.Body.String(), `"total_credits":129`) {
+		t.Fatalf("admin PUT /admin/curricula/:id: code=%d body=%s", rec.Code, rec.Body.String())
+	}
 }
