@@ -18,6 +18,7 @@ import (
 	"github.com/artsgoz/artsgoz-backend/internal/audit"
 	"github.com/artsgoz/artsgoz-backend/internal/auth"
 	"github.com/artsgoz/artsgoz-backend/internal/club"
+	"github.com/artsgoz/artsgoz-backend/internal/cms"
 	"github.com/artsgoz/artsgoz-backend/internal/comment"
 	"github.com/artsgoz/artsgoz-backend/internal/community"
 	"github.com/artsgoz/artsgoz-backend/internal/dashboard"
@@ -123,6 +124,7 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 	auditHandler := audit.NewHandler(auditService)
 	documentHandler := document.NewHandler(document.NewService(document.NewGormRepository(db)), auditService)
 	clubHandler := club.NewHandler(club.NewService(club.NewGormRepository(db)), auditService)
+	cmsHandler := cms.NewHandler(cms.NewService(cms.NewGormRepository(db)), auditService)
 	internshipHandler := internship.NewHandler(internship.NewService(internship.NewGormRepository(db)), auditService)
 	communityHandler := community.NewHandler(community.NewService(community.NewGormRepository(db)), db)
 	contactRateLimit := server.RateLimit(5, 10*time.Minute)
@@ -162,6 +164,9 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 			AdminMiddlewares: []gin.HandlerFunc{requireAuth, adminRoles},
 		})
 		club.RegisterRoutes(api, clubHandler, requireAuth, club.RouteOptions{
+			AdminMiddlewares: []gin.HandlerFunc{requireAuth, adminRoles},
+		})
+		cms.RegisterRoutes(api, cmsHandler, requireAuth, cms.RouteOptions{
 			AdminMiddlewares: []gin.HandlerFunc{requireAuth, adminRoles},
 		})
 	}

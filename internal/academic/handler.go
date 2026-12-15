@@ -151,6 +151,20 @@ func (h *Handler) CreateCurriculum(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": item})
 }
 
+func (h *Handler) UpdateCurriculum(c *gin.Context) {
+	var req UpdateCurriculumInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		server.WriteError(c, http.StatusBadRequest, "BAD_REQUEST", "invalid request payload")
+		return
+	}
+	item, err := h.service.UpdateCurriculum(c.Request.Context(), c.Param("id"), req)
+	if err != nil {
+		writeServiceError(c, err, "failed to update curriculum")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": item})
+}
+
 func (h *Handler) CreateSection(c *gin.Context) {
 	var req CreateSectionInput
 	if err := c.ShouldBindJSON(&req); err != nil {

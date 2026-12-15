@@ -771,6 +771,104 @@ func (s *Service) CreateCurriculum(ctx context.Context, input CreateCurriculumIn
 	return c, nil
 }
 
+type UpdateCurriculumInput struct {
+	Code         *string `json:"code"`
+	Name         *string `json:"name"`
+	DepartmentID *string `json:"department_id"`
+	Degree       *string `json:"degree"`
+	ProgramType  *string `json:"program_type"`
+	TrackType    *string `json:"track_type"`
+	ActiveYear   *string `json:"active_year"`
+	DueYear      *string `json:"due_year"`
+	TotalCredits *int    `json:"total_credits"`
+	IsActive     *bool   `json:"is_active"`
+}
+
+func (s *Service) UpdateCurriculum(ctx context.Context, id string, input UpdateCurriculumInput) (*Curriculum, error) {
+	if _, err := uuid.Parse(id); err != nil {
+		return nil, fmt.Errorf("%w: invalid curriculum ID", ErrValidation)
+	}
+	existing, err := s.repo.FindCurriculumByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, ErrNotFound
+	}
+	if input.Code != nil {
+		code := strings.TrimSpace(*input.Code)
+		if code == "" {
+			return nil, fmt.Errorf("%w: code cannot be empty", ErrValidation)
+		}
+		existing.Code = code
+	}
+	if input.Name != nil {
+		name := strings.TrimSpace(*input.Name)
+		if name == "" {
+			return nil, fmt.Errorf("%w: name cannot be empty", ErrValidation)
+		}
+		existing.Name = name
+	}
+	if input.DepartmentID != nil {
+		deptID := strings.TrimSpace(*input.DepartmentID)
+		if _, err := uuid.Parse(deptID); err != nil {
+			return nil, fmt.Errorf("%w: invalid department_id", ErrValidation)
+		}
+		exists, err := s.repo.DepartmentExists(ctx, deptID)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, fmt.Errorf("%w: department not found", ErrValidation)
+		}
+		existing.DepartmentID = deptID
+	}
+	if input.Degree != nil {
+		degree := strings.ToUpper(strings.TrimSpace(*input.Degree))
+		if !validDegrees[degree] {
+			return nil, fmt.Errorf("%w: invalid degree", ErrValidation)
+		}
+		existing.Degree = degree
+	}
+	if input.ProgramType != nil {
+		programType := strings.ToUpper(strings.TrimSpace(*input.ProgramType))
+		if !validProgramTypes[programType] {
+			return nil, fmt.Errorf("%w: invalid program_type", ErrValidation)
+		}
+		existing.ProgramType = programType
+	}
+	if input.TrackType != nil {
+		trackType := strings.ToUpper(strings.TrimSpace(*input.TrackType))
+		if !validTrackTypes[trackType] {
+			return nil, fmt.Errorf("%w: invalid track_type", ErrValidation)
+		}
+		existing.TrackType = trackType
+	}
+	if input.ActiveYear != nil {
+		year := strings.TrimSpace(*input.ActiveYear)
+		if year == "" {
+			return nil, fmt.Errorf("%w: active_year cannot be empty", ErrValidation)
+		}
+		existing.ActiveYear = year
+	}
+	if input.DueYear != nil {
+		existing.DueYear = strings.TrimSpace(*input.DueYear)
+	}
+	if input.TotalCredits != nil {
+		if *input.TotalCredits <= 0 {
+			return nil, fmt.Errorf("%w: total_credits must be positive", ErrValidation)
+		}
+		existing.TotalCredits = *input.TotalCredits
+	}
+	if input.IsActive != nil {
+		existing.IsActive = *input.IsActive
+	}
+	if err := s.repo.UpdateCurriculum(ctx, existing); err != nil {
+		return nil, err
+	}
+	return existing, nil
+}
+
 func (s *Service) CreateSection(ctx context.Context, curriculumID string, input CreateSectionInput) (*SectionCurriculum, error) {
 	if _, err := uuid.Parse(curriculumID); err != nil {
 		return nil, fmt.Errorf("%w: invalid curriculum ID", ErrValidation)

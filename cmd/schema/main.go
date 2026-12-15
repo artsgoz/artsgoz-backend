@@ -16,6 +16,7 @@ import (
 	"github.com/artsgoz/artsgoz-backend/internal/article"
 	"github.com/artsgoz/artsgoz-backend/internal/audit"
 	"github.com/artsgoz/artsgoz-backend/internal/club"
+	"github.com/artsgoz/artsgoz-backend/internal/cms"
 	"github.com/artsgoz/artsgoz-backend/internal/comment"
 	"github.com/artsgoz/artsgoz-backend/internal/community"
 	"github.com/artsgoz/artsgoz-backend/internal/dashboard"
@@ -66,6 +67,7 @@ func run() error {
 		&academic.Curriculum{}, &academic.SectionCurriculum{}, &academic.Course{}, &academic.SectionCourse{}, &academic.StudentCourse{},
 		&internship.Internship{}, &internship.InternshipBookmark{}, &internship.Review{},
 		&document.Document{}, &document.DocumentBookmark{}, &club.Club{}, &audit.AuditLog{},
+		&cms.Banner{}, &cms.CalendarEventRecord{}, &cms.SiteConfig{},
 		&comment.Comment{}, &activity.ActivityLog{}, &dashboard.TrafficRecord{},
 	); err != nil {
 		return fmt.Errorf("synchronize schema: %w", err)
