@@ -15,10 +15,13 @@ import (
 	"github.com/artsgoz/artsgoz-backend/internal/academic"
 	"github.com/artsgoz/artsgoz-backend/internal/activity"
 	"github.com/artsgoz/artsgoz-backend/internal/article"
+	"github.com/artsgoz/artsgoz-backend/internal/audit"
 	"github.com/artsgoz/artsgoz-backend/internal/auth"
+	"github.com/artsgoz/artsgoz-backend/internal/club"
 	"github.com/artsgoz/artsgoz-backend/internal/comment"
 	"github.com/artsgoz/artsgoz-backend/internal/community"
 	"github.com/artsgoz/artsgoz-backend/internal/dashboard"
+	"github.com/artsgoz/artsgoz-backend/internal/document"
 	"github.com/artsgoz/artsgoz-backend/internal/internship"
 	"github.com/artsgoz/artsgoz-backend/internal/media"
 	"github.com/artsgoz/artsgoz-backend/internal/platform/config"
@@ -116,7 +119,11 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 	articleHandler := article.NewHandler(article.NewService(article.NewGormRepository(db)))
 	professorHandler := professor.NewHandler(professor.NewService(professor.NewGormRepository(db)))
 	academicHandler := academic.NewHandler(academic.NewService(academic.NewGormRepository(db)))
-	internshipHandler := internship.NewHandler(internship.NewService(internship.NewGormRepository(db)))
+	auditService := audit.NewService(audit.NewGormRepository(db))
+	auditHandler := audit.NewHandler(auditService)
+	documentHandler := document.NewHandler(document.NewService(document.NewGormRepository(db)), auditService)
+	clubHandler := club.NewHandler(club.NewService(club.NewGormRepository(db)), auditService)
+	internshipHandler := internship.NewHandler(internship.NewService(internship.NewGormRepository(db)), auditService)
 	communityHandler := community.NewHandler(community.NewService(community.NewGormRepository(db)), db)
 	contactRateLimit := server.RateLimit(5, 10*time.Minute)
 	reviewRateLimit := server.RateLimit(5, 10*time.Minute)
@@ -137,6 +144,7 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 		dashboard.RegisterRoutes(api, dashboardHandler, false)
 		admin := api.Group("/admin", requireAuth, adminRoles)
 		dashboard.RegisterAdminRoutes(admin, dashboardHandler)
+		audit.RegisterAdminRoutes(admin, auditHandler)
 		community.RegisterRoutes(api, communityHandler, requireAuth, community.RouteOptions{
 			OptionalAuth:     optionalAuth,
 			AdminMiddlewares: []gin.HandlerFunc{requireAuth, adminRoles},
@@ -148,6 +156,13 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 			OptionalAuth:     optionalAuth,
 			AdminMiddlewares: []gin.HandlerFunc{requireAuth, adminRoles},
 			ReviewRateLimit:  reviewRateLimit,
+		})
+		document.RegisterRoutes(api, documentHandler, requireAuth, document.RouteOptions{
+			OptionalAuth:     optionalAuth,
+			AdminMiddlewares: []gin.HandlerFunc{requireAuth, adminRoles},
+		})
+		club.RegisterRoutes(api, clubHandler, requireAuth, club.RouteOptions{
+			AdminMiddlewares: []gin.HandlerFunc{requireAuth, adminRoles},
 		})
 	}
 }

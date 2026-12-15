@@ -58,6 +58,7 @@ func run() error {
 		filepath.Join("seeds", "phase1_m0_m3_mock_data.sql"),
 		filepath.Join("seeds", "phase1_real_curricula.sql"),
 		filepath.Join("seeds", "phase1_m5_internships_mock_data.sql"),
+		filepath.Join("seeds", "phase1_m6_m7_mock_data.sql"),
 	}
 
 	seedCtx, cancelSeed := context.WithTimeout(ctx, 2*time.Minute)

@@ -5,17 +5,24 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
+	"github.com/artsgoz/artsgoz-backend/internal/audit"
 	"github.com/artsgoz/artsgoz-backend/internal/server"
 	"github.com/gin-gonic/gin"
 )
 
 type Handler struct {
-	service *Service
+	service  *Service
+	auditSvc *audit.Service
 }
 
-func NewHandler(service *Service) *Handler {
-	return &Handler{service: service}
+func NewHandler(service *Service, auditSvc ...*audit.Service) *Handler {
+	var a *audit.Service
+	if len(auditSvc) > 0 {
+		a = auditSvc[0]
+	}
+	return &Handler{service: service, auditSvc: a}
 }
 
 func (h *Handler) ListPublicInternships(c *gin.Context) {
@@ -82,6 +89,7 @@ func (h *Handler) CreateInternship(c *gin.Context) {
 		writeServiceError(c, err, "failed to create internship")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "เพิ่มประกาศฝึกงาน", "internship", item.ID, item.Company+" - "+item.Position, "approved")
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": item})
 }
 
@@ -96,6 +104,7 @@ func (h *Handler) UpdateInternship(c *gin.Context) {
 		writeServiceError(c, err, "failed to update internship")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "แก้ไขประกาศฝึกงาน", "internship", item.ID, item.Company+" - "+item.Position, "approved")
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": item})
 }
 
@@ -104,6 +113,7 @@ func (h *Handler) DeleteInternship(c *gin.Context) {
 		writeServiceError(c, err, "failed to delete internship")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "ลบประกาศฝึกงาน", "internship", c.Param("id"), "", "approved")
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "internship deleted"})
 }
 
@@ -215,31 +225,41 @@ func (h *Handler) CreateReview(c *gin.Context) {
 }
 
 func (h *Handler) ApproveReview(c *gin.Context) {
-	if err := h.service.ApproveReview(c.Request.Context(), c.Param("id")); err != nil {
+	id := c.Param("id")
+	if err := h.service.ApproveReview(c.Request.Context(), id); err != nil {
 		writeServiceError(c, err, "failed to approve review")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "อนุมัติรีวิวฝึกงาน", "review", id, "อนุมัติเผยแพร่รีวิวฝึกงาน", "approved")
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": nil})
 }
 
 func (h *Handler) RejectReview(c *gin.Context) {
+	id := c.Param("id")
 	var req RejectReviewInput
 	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
 		server.WriteError(c, http.StatusBadRequest, "BAD_REQUEST", "invalid request payload")
 		return
 	}
-	if err := h.service.RejectReview(c.Request.Context(), c.Param("id"), req.Reason); err != nil {
+	if err := h.service.RejectReview(c.Request.Context(), id, req.Reason); err != nil {
 		writeServiceError(c, err, "failed to reject review")
 		return
 	}
+	detail := strings.TrimSpace(req.Reason)
+	if detail == "" {
+		detail = "ปฏิเสธการเผยแพร่รีวิวฝึกงาน"
+	}
+	audit.RecordFromContext(c, h.auditSvc, "ปฏิเสธรีวิวฝึกงาน", "review", id, detail, "denied")
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": nil})
 }
 
 func (h *Handler) DeleteReview(c *gin.Context) {
-	if err := h.service.DeleteReview(c.Request.Context(), c.Param("id")); err != nil {
+	id := c.Param("id")
+	if err := h.service.DeleteReview(c.Request.Context(), id); err != nil {
 		writeServiceError(c, err, "failed to delete review")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "ลบรีวิวฝึกงาน", "review", id, "ลบรีวิวฝึกงานออกจากระบบ", "approved")
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": nil})
 }
 
