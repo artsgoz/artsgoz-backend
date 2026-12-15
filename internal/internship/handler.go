@@ -89,6 +89,7 @@ func (h *Handler) CreateInternship(c *gin.Context) {
 		writeServiceError(c, err, "failed to create internship")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "เพิ่มประกาศฝึกงาน", "internship", item.ID, item.Company+" - "+item.Position, "approved")
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": item})
 }
 
@@ -103,6 +104,7 @@ func (h *Handler) UpdateInternship(c *gin.Context) {
 		writeServiceError(c, err, "failed to update internship")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "แก้ไขประกาศฝึกงาน", "internship", item.ID, item.Company+" - "+item.Position, "approved")
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": item})
 }
 
@@ -111,6 +113,7 @@ func (h *Handler) DeleteInternship(c *gin.Context) {
 		writeServiceError(c, err, "failed to delete internship")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "ลบประกาศฝึกงาน", "internship", c.Param("id"), "", "approved")
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "internship deleted"})
 }
 
@@ -227,7 +230,7 @@ func (h *Handler) ApproveReview(c *gin.Context) {
 		writeServiceError(c, err, "failed to approve review")
 		return
 	}
-	h.recordAudit(c, "อนุมัติรีวิวฝึกงาน", id, "อนุมัติเผยแพร่รีวิวฝึกงาน", "approved")
+	audit.RecordFromContext(c, h.auditSvc, "อนุมัติรีวิวฝึกงาน", "review", id, "อนุมัติเผยแพร่รีวิวฝึกงาน", "approved")
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": nil})
 }
 
@@ -246,7 +249,7 @@ func (h *Handler) RejectReview(c *gin.Context) {
 	if detail == "" {
 		detail = "ปฏิเสธการเผยแพร่รีวิวฝึกงาน"
 	}
-	h.recordAudit(c, "ปฏิเสธรีวิวฝึกงาน", id, detail, "denied")
+	audit.RecordFromContext(c, h.auditSvc, "ปฏิเสธรีวิวฝึกงาน", "review", id, detail, "denied")
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": nil})
 }
 
@@ -256,36 +259,8 @@ func (h *Handler) DeleteReview(c *gin.Context) {
 		writeServiceError(c, err, "failed to delete review")
 		return
 	}
-	h.recordAudit(c, "ลบรีวิวฝึกงาน", id, "ลบรีวิวฝึกงานออกจากระบบ", "approved")
+	audit.RecordFromContext(c, h.auditSvc, "ลบรีวิวฝึกงาน", "review", id, "ลบรีวิวฝึกงานออกจากระบบ", "approved")
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": nil})
-}
-
-func (h *Handler) recordAudit(c *gin.Context, action, entityID, detail, status string) {
-	if h.auditSvc == nil {
-		return
-	}
-	actorName := strings.TrimSpace(c.GetString("username"))
-	if actorName == "" {
-		actorName = "Admin"
-	}
-	actorRole := strings.TrimSpace(c.GetString("user_role"))
-	if actorRole == "" {
-		actorRole = strings.TrimSpace(c.GetString("role"))
-	}
-	if actorRole == "" {
-		actorRole = "admin"
-	}
-	_, _ = h.auditSvc.Record(c.Request.Context(), audit.RecordInput{
-		ActorID:    server.UserID(c),
-		ActorName:  actorName,
-		ActorRole:  actorRole,
-		Action:     action,
-		EntityType: "review",
-		EntityID:   entityID,
-		Detail:     detail,
-		IPDevice:   c.ClientIP(),
-		Status:     status,
-	})
 }
 
 func writeServiceError(c *gin.Context, err error, fallbackMessage string) {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/artsgoz/artsgoz-backend/internal/server"
 	"github.com/google/uuid"
 )
 
@@ -43,26 +44,31 @@ func (s *Service) Record(ctx context.Context, input RecordInput) (*AuditLog, err
 		status = "approved"
 	}
 	var actorID *string
-	if _, err := uuid.Parse(strings.TrimSpace(input.ActorID)); err == nil {
-		v := strings.TrimSpace(input.ActorID)
-		actorID = &v
+	if trimmed := strings.TrimSpace(input.ActorID); trimmed != "" {
+		if _, err := uuid.Parse(trimmed); err == nil {
+			actorID = &trimmed
+		}
 	}
-	role := strings.TrimSpace(input.ActorRole)
+	role := server.TruncateRunes(input.ActorRole, 50)
 	if role == "" {
 		role = "member"
+	}
+	action := server.TruncateRunes(input.Action, 255)
+	if action == "" {
+		action = "admin_action"
 	}
 
 	entry := &AuditLog{
 		ID:         id,
 		LogCode:    fmt.Sprintf("LOG-%s-%s", now.Format("20060102"), strings.ToUpper(id[:6])),
 		ActorID:    actorID,
-		ActorName:  strings.TrimSpace(input.ActorName),
+		ActorName:  server.TruncateRunes(input.ActorName, 255),
 		ActorRole:  role,
-		Action:     strings.TrimSpace(input.Action),
-		EntityType: strings.TrimSpace(input.EntityType),
-		EntityID:   strings.TrimSpace(input.EntityID),
+		Action:     action,
+		EntityType: server.TruncateRunes(input.EntityType, 80),
+		EntityID:   server.TruncateRunes(input.EntityID, 255),
 		Detail:     strings.TrimSpace(input.Detail),
-		IPDevice:   strings.TrimSpace(input.IPDevice),
+		IPDevice:   server.TruncateRunes(input.IPDevice, 255),
 		Status:     status,
 		CreatedAt:  now,
 	}
@@ -112,7 +118,7 @@ func (s *Service) ExportCSV(ctx context.Context, filter ListFilter) ([]byte, err
 	var buf bytes.Buffer
 	buf.WriteString("\xEF\xBB\xBF") // UTF-8 BOM for Excel Thai compatibility
 	w := csv.NewWriter(&buf)
-	_ = w.Write([]string{"Log ID", "User", "Role", "Action", "Entity", "Detail", "IP/Device", "Status", "Timestamp"})
+	_ = w.Write([]string{"Log ID", "User", "Role", "Action", "Entity", "Entity ID", "Detail", "IP/Device", "Status", "Timestamp"})
 	for _, item := range items {
 		_ = w.Write([]string{
 			sanitizeCSVCell(item.LogCode),
@@ -120,6 +126,7 @@ func (s *Service) ExportCSV(ctx context.Context, filter ListFilter) ([]byte, err
 			sanitizeCSVCell(item.ActorRole),
 			sanitizeCSVCell(item.Action),
 			sanitizeCSVCell(item.EntityType),
+			sanitizeCSVCell(item.EntityID),
 			sanitizeCSVCell(item.Detail),
 			sanitizeCSVCell(item.IPDevice),
 			sanitizeCSVCell(item.Status),
@@ -130,13 +137,22 @@ func (s *Service) ExportCSV(ctx context.Context, filter ListFilter) ([]byte, err
 	return buf.Bytes(), w.Error()
 }
 
-// sanitizeCSVCell mitigates CSV formula injection (OWASP) when opening exports in Excel/Sheets.
+// sanitizeCSVCell mitigates CSV formula injection (OWASP) when opening exports in Excel/Sheets,
+// including leading whitespace or newline tricks.
 func sanitizeCSVCell(v string) string {
 	if v == "" {
 		return ""
 	}
+	trimmed := strings.TrimLeft(v, " ")
+	if trimmed == "" {
+		return v
+	}
 	switch v[0] {
-	case '=', '+', '-', '@', '\t', '\r':
+	case '=', '+', '-', '@', '\t', '\r', '\n':
+		return "'" + v
+	}
+	switch trimmed[0] {
+	case '=', '+', '-', '@', '\t', '\r', '\n':
 		return "'" + v
 	default:
 		return v

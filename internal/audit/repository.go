@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -81,32 +82,62 @@ func (r *GormRepository) GetOverviewCounts(ctx context.Context) (*GozDashboardOv
 	}
 
 	db := r.db.WithContext(ctx)
-	countTable := func(table string, where string, args ...any) int64 {
+	countTable := func(table string, where string, args ...any) (int64, error) {
 		var c int64
 		tx := db.Table(table)
 		if where != "" {
 			tx = tx.Where(where, args...)
 		}
-		_ = tx.Count(&c).Error
-		return c
+		if err := tx.Count(&c).Error; err != nil {
+			return 0, fmt.Errorf("count %s: %w", table, err)
+		}
+		return c, nil
 	}
 
-	overview.TotalUsers = countTable("users", "")
-	overview.TotalProfessors = countTable("professors", "is_active = ?", true)
-	overview.TotalDocuments = countTable("documents", "is_active = ?", true)
-	overview.TotalClubs = countTable("clubs", "is_active = ?", true)
-	overview.TotalFAQs = countTable("faqs", "is_active = ?", true)
-	overview.TotalInternships = countTable("internships", "is_active = ?", true)
-	overview.PendingReviews = countTable("reviews", "status = ?", "pending")
-	overview.ApprovedReviews = countTable("reviews", "status = ?", "approved")
-	overview.PendingContacts = countTable("contact_submissions", "status = ? AND deleted_at IS NULL", "pending")
-	overview.PublishedArticles = countTable("articles", "status = ? AND deleted_at IS NULL", "published")
+	var err error
+	if overview.TotalUsers, err = countTable("users", ""); err != nil {
+		return nil, err
+	}
+	if overview.TotalProfessors, err = countTable("professors", "is_active = ? AND deleted_at IS NULL", true); err != nil {
+		return nil, err
+	}
+	if overview.TotalDocuments, err = countTable("documents", "is_active = ?", true); err != nil {
+		return nil, err
+	}
+	if overview.TotalClubs, err = countTable("clubs", "is_active = ?", true); err != nil {
+		return nil, err
+	}
+	if overview.TotalFAQs, err = countTable("faqs", "is_active = ?", true); err != nil {
+		return nil, err
+	}
+	if overview.TotalInternships, err = countTable("internships", "is_active = ?", true); err != nil {
+		return nil, err
+	}
+	if overview.PendingReviews, err = countTable("reviews", "status = ?", "pending"); err != nil {
+		return nil, err
+	}
+	if overview.ApprovedReviews, err = countTable("reviews", "status = ?", "approved"); err != nil {
+		return nil, err
+	}
+	if overview.PendingContacts, err = countTable("contact_submissions", "status = ? AND deleted_at IS NULL", "pending"); err != nil {
+		return nil, err
+	}
+	if overview.PublishedArticles, err = countTable("articles", "status = ? AND deleted_at IS NULL", "published"); err != nil {
+		return nil, err
+	}
 
 	var totalViews struct{ Total int64 }
-	_ = db.Table("articles").Select("COALESCE(SUM(GREATEST(views_count, view_count)), 0) AS total").Where("deleted_at IS NULL").Scan(&totalViews).Error
+	if err := db.Table("articles").
+		Select("COALESCE(SUM(GREATEST(COALESCE(views_count, 0), COALESCE(view_count, 0))), 0) AS total").
+		Where("deleted_at IS NULL").
+		Scan(&totalViews).Error; err != nil {
+		return nil, fmt.Errorf("sum article views: %w", err)
+	}
 	overview.TotalArticleViews = totalViews.Total
 
-	_ = db.Model(&AuditLog{}).Order("created_at DESC").Limit(5).Find(&overview.RecentAuditLogs).Error
+	if err := db.Model(&AuditLog{}).Order("created_at DESC").Limit(5).Find(&overview.RecentAuditLogs).Error; err != nil {
+		return nil, fmt.Errorf("recent audit logs: %w", err)
+	}
 
 	type artRow struct {
 		ID        string
@@ -116,12 +147,14 @@ func (r *GormRepository) GetOverviewCounts(ctx context.Context) (*GozDashboardOv
 		CreatedAt time.Time
 	}
 	var artRows []artRow
-	_ = db.Table("articles").
-		Select("id, title, status::text AS status, GREATEST(views_count, view_count) AS views, created_at").
+	if err := db.Table("articles").
+		Select("id, title, status::text AS status, GREATEST(COALESCE(views_count, 0), COALESCE(view_count, 0)) AS views, created_at").
 		Where("deleted_at IS NULL").
-		Order("GREATEST(views_count, view_count) DESC, created_at DESC").
+		Order("GREATEST(COALESCE(views_count, 0), COALESCE(view_count, 0)) DESC, created_at DESC").
 		Limit(5).
-		Scan(&artRows).Error
+		Scan(&artRows).Error; err != nil {
+		return nil, fmt.Errorf("top articles: %w", err)
+	}
 	for _, row := range artRows {
 		overview.TopArticles = append(overview.TopArticles, DashboardArticleItem{
 			ID:        row.ID,
@@ -132,16 +165,32 @@ func (r *GormRepository) GetOverviewCounts(ctx context.Context) (*GozDashboardOv
 		})
 	}
 
-	// Build 6-month activity trend from admin_audit_logs
+	// Build 6-month activity trend from admin_audit_logs in a single grouped query
 	now := time.Now().UTC()
+	firstMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -5, 0)
+	type monthRow struct {
+		MonthStart time.Time
+		Count      int64
+	}
+	var monthRows []monthRow
+	if err := db.Table("admin_audit_logs").
+		Select("date_trunc('month', created_at AT TIME ZONE 'UTC') AS month_start, COUNT(*) AS count").
+		Where("created_at >= ?", firstMonth).
+		Group("month_start").
+		Scan(&monthRows).Error; err != nil {
+		return nil, fmt.Errorf("monthly activity: %w", err)
+	}
+	countsByMonth := make(map[string]int64, len(monthRows))
+	for _, mr := range monthRows {
+		countsByMonth[mr.MonthStart.UTC().Format("2006-01")] = mr.Count
+	}
+
 	months := []string{"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"}
 	for i := 5; i >= 0; i-- {
 		start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -i, 0)
-		end := start.AddDate(0, 1, 0)
-		cnt := countTable("admin_audit_logs", "created_at >= ? AND created_at < ?", start, end)
 		overview.MonthlyActivity = append(overview.MonthlyActivity, MonthlyBucket{
 			Month: months[start.Month()-1],
-			Count: cnt,
+			Count: countsByMonth[start.Format("2006-01")],
 		})
 	}
 

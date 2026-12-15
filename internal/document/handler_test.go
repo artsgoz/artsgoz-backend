@@ -172,7 +172,23 @@ func TestDocumentHandler_PublicIsolationOptionalAuthAndValidation(t *testing.T) 
 		t.Fatalf("POST /admin/documents bad URL: got %d want 400", rec.Code)
 	}
 
-	// 7. DB error returns 500 without leaking raw DB error string
+	// 7. Partial update preserves omitted fields (details, category, file_url)
+	patchBody := `{"name":"คำร้อง จท.26 (ฉบับปรับปรุง)"}`
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPut, "/api/v1/admin/documents/"+activeDoc.ID, strings.NewReader(patchBody))
+	req.Header.Set("Content-Type", "application/json")
+	adminRouter.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT /admin/documents/:id partial: got %d want 200 body=%s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &detailResp); err != nil ||
+		detailResp.Data.Name != "คำร้อง จท.26 (ฉบับปรับปรุง)" ||
+		detailResp.Data.Category != "courses" ||
+		detailResp.Data.FileURL != "https://example.com/jt26.pdf" {
+		t.Fatalf("partial update wiped fields: %#v err=%v", detailResp.Data, err)
+	}
+
+	// 8. DB error returns 500 without leaking raw DB error string
 	repo.listErr = errors.New("pq: internal connection detail")
 	rec = httptest.NewRecorder()
 	memberRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/documents", nil))

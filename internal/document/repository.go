@@ -18,6 +18,7 @@ type Repository interface {
 	SoftDelete(ctx context.Context, id string) error
 
 	ListUserBookmarkIDs(ctx context.Context, userID string) ([]string, error)
+	IsBookmarked(ctx context.Context, userID string, documentID string) (bool, error)
 	ListBookmarked(ctx context.Context, userID string) ([]Document, error)
 	AddBookmark(ctx context.Context, userID string, documentID string) error
 	RemoveBookmark(ctx context.Context, userID string, documentID string) error
@@ -101,6 +102,18 @@ func (r *GormRepository) ListUserBookmarkIDs(ctx context.Context, userID string)
 		Where("user_id = ?", userID).
 		Pluck("document_id", &ids).Error
 	return ids, err
+}
+
+func (r *GormRepository) IsBookmarked(ctx context.Context, userID string, documentID string) (bool, error) {
+	var count int64
+	err := r.db.WithContext(ctx).
+		Model(&DocumentBookmark{}).
+		Where("user_id = ? AND document_id = ?", userID, documentID).
+		Count(&count).Error
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }
 
 func (r *GormRepository) ListBookmarked(ctx context.Context, userID string) ([]Document, error) {

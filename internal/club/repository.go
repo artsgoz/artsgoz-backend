@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
@@ -73,12 +74,35 @@ func (r *GormRepository) FindByIDOrSlug(ctx context.Context, idOrSlug string) (*
 }
 
 func (r *GormRepository) Create(ctx context.Context, c *Club) error {
-	return r.db.WithContext(ctx).Create(c).Error
+	if err := r.db.WithContext(ctx).Create(c).Error; err != nil {
+		if isUniqueViolation(err) {
+			return ErrConflict
+		}
+		return err
+	}
+	return nil
 }
 
 func (r *GormRepository) Update(ctx context.Context, c *Club) error {
 	c.UpdatedAt = time.Now().UTC()
-	return r.db.WithContext(ctx).Save(c).Error
+	if err := r.db.WithContext(ctx).Save(c).Error; err != nil {
+		if isUniqueViolation(err) {
+			return ErrConflict
+		}
+		return err
+	}
+	return nil
+}
+
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
 func (r *GormRepository) SoftDelete(ctx context.Context, id string) error {

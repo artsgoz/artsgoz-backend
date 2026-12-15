@@ -5,16 +5,22 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/artsgoz/artsgoz-backend/internal/audit"
 	"github.com/artsgoz/artsgoz-backend/internal/server"
 	"github.com/gin-gonic/gin"
 )
 
 type Handler struct {
-	service *Service
+	service  *Service
+	auditSvc *audit.Service
 }
 
-func NewHandler(service *Service) *Handler {
-	return &Handler{service: service}
+func NewHandler(service *Service, auditSvc ...*audit.Service) *Handler {
+	var a *audit.Service
+	if len(auditSvc) > 0 {
+		a = auditSvc[0]
+	}
+	return &Handler{service: service, auditSvc: a}
 }
 
 func (h *Handler) ListPublic(c *gin.Context) {
@@ -80,11 +86,12 @@ func (h *Handler) Create(c *gin.Context) {
 		writeServiceError(c, err, "failed to create club")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "เพิ่มข้อมูลชมรม", "club", item.ID, item.Name, "approved")
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": item})
 }
 
 func (h *Handler) Update(c *gin.Context) {
-	var req UpsertInput
+	var req UpdateInput
 	if err := c.ShouldBindJSON(&req); err != nil {
 		server.WriteError(c, http.StatusBadRequest, "BAD_REQUEST", "invalid request payload")
 		return
@@ -94,6 +101,7 @@ func (h *Handler) Update(c *gin.Context) {
 		writeServiceError(c, err, "failed to update club")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "แก้ไขข้อมูลชมรม", "club", item.ID, item.Name, "approved")
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": item})
 }
 
@@ -102,6 +110,7 @@ func (h *Handler) Delete(c *gin.Context) {
 		writeServiceError(c, err, "failed to delete club")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "ลบข้อมูลชมรม", "club", c.Param("id"), "", "approved")
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "club deleted"})
 }
 
@@ -111,6 +120,8 @@ func writeServiceError(c *gin.Context, err error, fallback string) {
 		server.WriteError(c, http.StatusBadRequest, "BAD_REQUEST", err.Error())
 	case errors.Is(err, ErrNotFound):
 		server.WriteError(c, http.StatusNotFound, "NOT_FOUND", err.Error())
+	case errors.Is(err, ErrConflict):
+		server.WriteError(c, http.StatusConflict, "CONFLICT", err.Error())
 	default:
 		server.WriteError(c, http.StatusInternalServerError, "INTERNAL_SERVER_ERROR", fallback)
 	}

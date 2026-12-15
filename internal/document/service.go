@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/url"
 	"strings"
 	"time"
 
+	"github.com/artsgoz/artsgoz-backend/internal/server"
 	"github.com/google/uuid"
 )
 
@@ -33,6 +33,18 @@ type UpsertInput struct {
 	FileName string `json:"file_name"`
 	FileSize int64  `json:"file_size"`
 	IsActive *bool  `json:"is_active"`
+}
+
+// UpdateInput supports partial updates: nil fields preserve existing values.
+type UpdateInput struct {
+	Name     *string `json:"name"`
+	Details  *string `json:"details"`
+	Category *string `json:"category"`
+	Status   *string `json:"status"`
+	FileURL  *string `json:"file_url"`
+	FileName *string `json:"file_name"`
+	FileSize *int64  `json:"file_size"`
+	IsActive *bool   `json:"is_active"`
 }
 
 type Service struct {
@@ -88,7 +100,7 @@ func (s *Service) List(ctx context.Context, filter ListFilter, userID string) (*
 }
 
 func (s *Service) GetByID(ctx context.Context, id string) (*Document, error) {
-	return s.GetAdminByID(ctx, id)
+	return s.GetPublicByID(ctx, id, "")
 }
 
 func (s *Service) GetAdminByID(ctx context.Context, id string) (*Document, error) {
@@ -114,13 +126,8 @@ func (s *Service) GetPublicByID(ctx context.Context, id string, userID string) (
 		return nil, ErrNotFound
 	}
 	if userID != "" {
-		if ids, err := s.repo.ListUserBookmarkIDs(ctx, userID); err == nil {
-			for _, bid := range ids {
-				if bid == doc.ID {
-					doc.IsBookmarked = true
-					break
-				}
-			}
+		if ok, err := s.repo.IsBookmarked(ctx, userID, doc.ID); err == nil {
+			doc.IsBookmarked = ok
 		}
 	}
 	return doc, nil
@@ -154,12 +161,9 @@ func (s *Service) Create(ctx context.Context, input UpsertInput) (*Document, err
 	return doc, nil
 }
 
-func (s *Service) Update(ctx context.Context, id string, input UpsertInput) (*Document, error) {
+func (s *Service) Update(ctx context.Context, id string, input UpdateInput) (*Document, error) {
 	if _, err := uuid.Parse(id); err != nil {
-		return nil, ErrValidation
-	}
-	if err := validate(&input); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: invalid document ID", ErrValidation)
 	}
 	existing, err := s.repo.FindByID(ctx, id)
 	if err != nil {
@@ -168,16 +172,55 @@ func (s *Service) Update(ctx context.Context, id string, input UpsertInput) (*Do
 	if existing == nil {
 		return nil, ErrNotFound
 	}
-	existing.Name = input.Name
-	existing.Details = input.Details
-	existing.Category = input.Category
-	existing.Status = input.Status
-	existing.FileURL = input.FileURL
-	existing.FileName = input.FileName
-	existing.FileSize = input.FileSize
-	if input.IsActive != nil {
-		existing.IsActive = *input.IsActive
+
+	merged := UpsertInput{
+		Name:     existing.Name,
+		Details:  existing.Details,
+		Category: existing.Category,
+		Status:   existing.Status,
+		FileURL:  existing.FileURL,
+		FileName: existing.FileName,
+		FileSize: existing.FileSize,
+		IsActive: &existing.IsActive,
 	}
+	if input.Name != nil {
+		merged.Name = *input.Name
+	}
+	if input.Details != nil {
+		merged.Details = *input.Details
+	}
+	if input.Category != nil {
+		merged.Category = *input.Category
+	}
+	if input.Status != nil {
+		merged.Status = *input.Status
+	}
+	if input.FileURL != nil {
+		merged.FileURL = *input.FileURL
+	}
+	if input.FileName != nil {
+		merged.FileName = *input.FileName
+	}
+	if input.FileSize != nil {
+		merged.FileSize = *input.FileSize
+	}
+	if input.IsActive != nil {
+		merged.IsActive = input.IsActive
+	}
+
+	if err := validate(&merged); err != nil {
+		return nil, err
+	}
+
+	existing.Name = merged.Name
+	existing.Details = merged.Details
+	existing.Category = merged.Category
+	existing.Status = merged.Status
+	existing.FileURL = merged.FileURL
+	existing.FileName = merged.FileName
+	existing.FileSize = merged.FileSize
+	existing.IsActive = *merged.IsActive
+
 	if err := s.repo.Update(ctx, existing); err != nil {
 		return nil, err
 	}
@@ -186,7 +229,7 @@ func (s *Service) Update(ctx context.Context, id string, input UpsertInput) (*Do
 
 func (s *Service) Delete(ctx context.Context, id string) error {
 	if _, err := uuid.Parse(id); err != nil {
-		return ErrValidation
+		return fmt.Errorf("%w: invalid document ID", ErrValidation)
 	}
 	return s.repo.SoftDelete(ctx, id)
 }
@@ -218,7 +261,7 @@ func (s *Service) AddBookmark(ctx context.Context, userID string, documentID str
 
 func (s *Service) RemoveBookmark(ctx context.Context, userID string, documentID string) error {
 	if _, err := uuid.Parse(documentID); err != nil {
-		return ErrValidation
+		return fmt.Errorf("%w: invalid document ID", ErrValidation)
 	}
 	return s.repo.RemoveBookmark(ctx, userID, documentID)
 }
@@ -234,7 +277,19 @@ func validate(input *UpsertInput) error {
 	if input.Name == "" || input.FileURL == "" {
 		return fmt.Errorf("%w: name and file_url are required", ErrValidation)
 	}
-	if !isSafeHTTPURL(input.FileURL) {
+	for _, check := range []struct {
+		field, val string
+		max        int
+	}{
+		{"name", input.Name, 500},
+		{"category", input.Category, 100},
+		{"file_name", input.FileName, 255},
+	} {
+		if err := server.ValidateMaxLen(check.field, check.val, check.max, ErrValidation); err != nil {
+			return err
+		}
+	}
+	if !server.IsSafeHTTPURL(input.FileURL) {
 		return fmt.Errorf("%w: file_url must be a valid http or https URL", ErrValidation)
 	}
 	if input.FileSize < 0 {
@@ -250,12 +305,4 @@ func validate(input *UpsertInput) error {
 		return fmt.Errorf("%w: invalid status; allowed: failed, pending, neutral, none", ErrValidation)
 	}
 	return nil
-}
-
-func isSafeHTTPURL(raw string) bool {
-	u, err := url.ParseRequestURI(raw)
-	if err != nil {
-		return false
-	}
-	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }

@@ -5,17 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/url"
+	"net/mail"
+	"regexp"
 	"strings"
 	"time"
 
+	"github.com/artsgoz/artsgoz-backend/internal/server"
 	"github.com/google/uuid"
 )
 
 var (
 	ErrNotFound   = errors.New("club not found")
 	ErrValidation = errors.New("validation failed")
+	ErrConflict   = errors.New("club slug already exists")
 )
+
+var slugPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
 type UpsertInput struct {
 	Slug           string            `json:"slug"`
@@ -36,6 +41,28 @@ type UpsertInput struct {
 	Achievements   []ClubAchievement `json:"achievements"`
 	SortOrder      int               `json:"sort_order"`
 	IsActive       *bool             `json:"is_active"`
+}
+
+// UpdateInput supports partial updates: nil fields preserve existing values.
+type UpdateInput struct {
+	Slug           *string            `json:"slug"`
+	Name           *string            `json:"name"`
+	Category       *string            `json:"category"`
+	Description    *string            `json:"description"`
+	AboutText      *string            `json:"about_text"`
+	ActivitiesText *string            `json:"activities_text"`
+	ImageURL       *string            `json:"image_url"`
+	Instagram      *string            `json:"instagram"`
+	Facebook       *string            `json:"facebook"`
+	Tiktok         *string            `json:"tiktok"`
+	Email          *string            `json:"email"`
+	Phone          *string            `json:"phone"`
+	Building       *string            `json:"building"`
+	GalleryImages  *[]string          `json:"gallery_images"`
+	Activities     *[]ClubActivity    `json:"activities"`
+	Achievements   *[]ClubAchievement `json:"achievements"`
+	SortOrder      *int               `json:"sort_order"`
+	IsActive       *bool              `json:"is_active"`
 }
 
 type Service struct {
@@ -77,7 +104,7 @@ func (s *Service) List(ctx context.Context, filter ListFilter) (*ListResult, err
 }
 
 func (s *Service) Get(ctx context.Context, idOrSlug string) (*Club, error) {
-	return s.GetAdmin(ctx, idOrSlug)
+	return s.GetPublic(ctx, idOrSlug)
 }
 
 func (s *Service) GetAdmin(ctx context.Context, idOrSlug string) (*Club, error) {
@@ -154,60 +181,132 @@ func (s *Service) Create(ctx context.Context, input UpsertInput) (*Club, error) 
 	return c, nil
 }
 
-func (s *Service) Update(ctx context.Context, idOrSlug string, input UpsertInput) (*Club, error) {
+func (s *Service) Update(ctx context.Context, idOrSlug string, input UpdateInput) (*Club, error) {
 	existing, err := s.GetAdmin(ctx, idOrSlug)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateClubInput(&input); err != nil {
-		return nil, err
+
+	merged := UpsertInput{
+		Slug:           existing.Slug,
+		Name:           existing.Name,
+		Category:       existing.Category,
+		Description:    existing.Description,
+		AboutText:      existing.AboutText,
+		ActivitiesText: existing.ActivitiesText,
+		ImageURL:       existing.ImageURL,
+		Instagram:      existing.Instagram,
+		Facebook:       existing.Facebook,
+		Tiktok:         existing.Tiktok,
+		Email:          existing.Email,
+		Phone:          existing.Phone,
+		Building:       existing.Building,
+		GalleryImages:  existing.GalleryImages,
+		Activities:     existing.Activities,
+		Achievements:   existing.Achievements,
+		SortOrder:      existing.SortOrder,
+		IsActive:       &existing.IsActive,
 	}
-	existing.Name = input.Name
-	if input.Slug != "" {
-		existing.Slug = input.Slug
+
+	if input.Slug != nil {
+		if trimmed := strings.TrimSpace(*input.Slug); trimmed != "" {
+			merged.Slug = trimmed
+		}
 	}
-	if input.Category != "" {
-		existing.Category = input.Category
+	if input.Name != nil {
+		merged.Name = *input.Name
 	}
-	existing.Description = input.Description
-	existing.AboutText = input.AboutText
-	existing.ActivitiesText = input.ActivitiesText
-	existing.ImageURL = input.ImageURL
-	existing.Instagram = input.Instagram
-	existing.Facebook = input.Facebook
-	existing.Tiktok = input.Tiktok
-	existing.Email = input.Email
-	existing.Phone = input.Phone
-	existing.Building = input.Building
+	if input.Category != nil {
+		if trimmed := strings.TrimSpace(*input.Category); trimmed != "" {
+			merged.Category = trimmed
+		}
+	}
+	if input.Description != nil {
+		merged.Description = *input.Description
+	}
+	if input.AboutText != nil {
+		merged.AboutText = *input.AboutText
+	}
+	if input.ActivitiesText != nil {
+		merged.ActivitiesText = *input.ActivitiesText
+	}
+	if input.ImageURL != nil {
+		merged.ImageURL = *input.ImageURL
+	}
+	if input.Instagram != nil {
+		merged.Instagram = *input.Instagram
+	}
+	if input.Facebook != nil {
+		merged.Facebook = *input.Facebook
+	}
+	if input.Tiktok != nil {
+		merged.Tiktok = *input.Tiktok
+	}
+	if input.Email != nil {
+		merged.Email = *input.Email
+	}
+	if input.Phone != nil {
+		merged.Phone = *input.Phone
+	}
+	if input.Building != nil {
+		merged.Building = *input.Building
+	}
 	if input.GalleryImages != nil {
-		existing.GalleryImages = input.GalleryImages
+		merged.GalleryImages = *input.GalleryImages
 	}
 	if input.Activities != nil {
-		existing.Activities = input.Activities
+		merged.Activities = *input.Activities
 	}
 	if input.Achievements != nil {
-		existing.Achievements = input.Achievements
+		merged.Achievements = *input.Achievements
 	}
-	existing.SortOrder = input.SortOrder
+	if input.SortOrder != nil {
+		merged.SortOrder = *input.SortOrder
+	}
 	if input.IsActive != nil {
-		existing.IsActive = *input.IsActive
+		merged.IsActive = input.IsActive
 	}
+
+	if err := validateClubInput(&merged); err != nil {
+		return nil, err
+	}
+
+	existing.Slug = merged.Slug
+	existing.Name = merged.Name
+	existing.Category = merged.Category
+	existing.Description = merged.Description
+	existing.AboutText = merged.AboutText
+	existing.ActivitiesText = merged.ActivitiesText
+	existing.ImageURL = merged.ImageURL
+	existing.Instagram = merged.Instagram
+	existing.Facebook = merged.Facebook
+	existing.Tiktok = merged.Tiktok
+	existing.Email = merged.Email
+	existing.Phone = merged.Phone
+	existing.Building = merged.Building
+	existing.GalleryImages = nonNilStrings(merged.GalleryImages)
+	existing.Activities = nonNilActivities(merged.Activities)
+	existing.Achievements = nonNilAchievements(merged.Achievements)
+	existing.SortOrder = merged.SortOrder
+	existing.IsActive = *merged.IsActive
+
 	if err := s.repo.Update(ctx, existing); err != nil {
 		return nil, err
 	}
 	return existing, nil
 }
 
-func (s *Service) Delete(ctx context.Context, id string) error {
-	if _, err := uuid.Parse(id); err != nil {
-		return fmt.Errorf("%w: invalid club ID", ErrValidation)
+func (s *Service) Delete(ctx context.Context, idOrSlug string) error {
+	existing, err := s.GetAdmin(ctx, idOrSlug)
+	if err != nil {
+		return err
 	}
-	return s.repo.SoftDelete(ctx, id)
+	return s.repo.SoftDelete(ctx, existing.ID)
 }
 
 func validateClubInput(input *UpsertInput) error {
 	input.Name = strings.TrimSpace(input.Name)
-	input.Slug = strings.TrimSpace(input.Slug)
+	input.Slug = strings.ToLower(strings.TrimSpace(input.Slug))
 	input.Category = strings.TrimSpace(input.Category)
 	input.Description = strings.TrimSpace(input.Description)
 	input.AboutText = strings.TrimSpace(input.AboutText)
@@ -223,43 +322,71 @@ func validateClubInput(input *UpsertInput) error {
 	if input.Name == "" {
 		return fmt.Errorf("%w: name is required", ErrValidation)
 	}
+	for _, check := range []struct {
+		field, val string
+		max        int
+	}{
+		{"name", input.Name, 255},
+		{"slug", input.Slug, 100},
+		{"category", input.Category, 100},
+		{"instagram", input.Instagram, 255},
+		{"email", input.Email, 255},
+		{"phone", input.Phone, 50},
+		{"building", input.Building, 255},
+	} {
+		if err := server.ValidateMaxLen(check.field, check.val, check.max, ErrValidation); err != nil {
+			return err
+		}
+	}
+	if input.Slug != "" {
+		if !slugPattern.MatchString(input.Slug) {
+			return fmt.Errorf("%w: slug must contain only lowercase letters, digits, and hyphens", ErrValidation)
+		}
+		if _, err := uuid.Parse(input.Slug); err == nil {
+			return fmt.Errorf("%w: slug must not be a UUID", ErrValidation)
+		}
+	}
+	if input.Email != "" {
+		if _, err := mail.ParseAddress(input.Email); err != nil {
+			return fmt.Errorf("%w: invalid email address", ErrValidation)
+		}
+	}
 	for label, raw := range map[string]string{
 		"image_url": input.ImageURL,
 		"facebook":  input.Facebook,
 		"tiktok":    input.Tiktok,
 	} {
-		if raw != "" && !isSafeHTTPURL(raw) {
+		if raw != "" && !server.IsSafeHTTPURL(raw) {
 			return fmt.Errorf("%w: %s must be a valid http or https URL", ErrValidation, label)
 		}
 	}
-	for i, img := range input.GalleryImages {
-		trimmed := strings.TrimSpace(img)
-		input.GalleryImages[i] = trimmed
-		if trimmed != "" && !isSafeHTTPURL(trimmed) {
-			return fmt.Errorf("%w: gallery_images must contain valid http or https URLs", ErrValidation)
+	if input.GalleryImages != nil {
+		cleaned := make([]string, 0, len(input.GalleryImages))
+		for _, img := range input.GalleryImages {
+			trimmed := strings.TrimSpace(img)
+			if trimmed == "" {
+				continue
+			}
+			if !server.IsSafeHTTPURL(trimmed) {
+				return fmt.Errorf("%w: gallery_images must contain valid http or https URLs", ErrValidation)
+			}
+			cleaned = append(cleaned, trimmed)
 		}
+		input.GalleryImages = cleaned
 	}
 	for i := range input.Activities {
 		input.Activities[i].ImageURL = strings.TrimSpace(input.Activities[i].ImageURL)
-		if input.Activities[i].ImageURL != "" && !isSafeHTTPURL(input.Activities[i].ImageURL) {
+		if input.Activities[i].ImageURL != "" && !server.IsSafeHTTPURL(input.Activities[i].ImageURL) {
 			return fmt.Errorf("%w: activity imageUrl must be a valid http or https URL", ErrValidation)
 		}
 	}
 	for i := range input.Achievements {
 		input.Achievements[i].ImageURL = strings.TrimSpace(input.Achievements[i].ImageURL)
-		if input.Achievements[i].ImageURL != "" && !isSafeHTTPURL(input.Achievements[i].ImageURL) {
+		if input.Achievements[i].ImageURL != "" && !server.IsSafeHTTPURL(input.Achievements[i].ImageURL) {
 			return fmt.Errorf("%w: achievement imageUrl must be a valid http or https URL", ErrValidation)
 		}
 	}
 	return nil
-}
-
-func isSafeHTTPURL(raw string) bool {
-	u, err := url.ParseRequestURI(raw)
-	if err != nil {
-		return false
-	}
-	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 func nonNilStrings(v []string) []string {

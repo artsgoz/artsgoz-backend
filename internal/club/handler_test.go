@@ -18,7 +18,15 @@ import (
 
 type failingClubRepo struct {
 	*stubRepo
-	listErr error
+	listErr   error
+	createErr error
+}
+
+func (r *failingClubRepo) Create(ctx context.Context, c *club.Club) error {
+	if r.createErr != nil {
+		return r.createErr
+	}
+	return r.stubRepo.Create(ctx, c)
 }
 
 func (r *failingClubRepo) List(ctx context.Context, filter club.ListFilter) ([]club.Club, int64, error) {
@@ -139,7 +147,50 @@ func TestClubHandler_PublicIsolationAdminAccessAndValidation(t *testing.T) {
 		t.Fatalf("POST /admin/clubs bad URL: got %d want 400", rec.Code)
 	}
 
-	// 5. DB error returns 500 without leaking raw DB message
+	// 5. Partial update preserves omitted fields (category, slug); duplicate slug returns 409
+	patchPayload := `{"description":"Updated club description"}`
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPut, "/api/v1/admin/clubs/"+activeClub.ID, strings.NewReader(patchPayload))
+	req.Header.Set("Content-Type", "application/json")
+	adminRouter.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT /admin/clubs/:id partial: got %d want 200 body=%s", rec.Code, rec.Body.String())
+	}
+	var clubResp struct {
+		Data club.Club `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &clubResp); err != nil ||
+		clubResp.Data.Name != "ชมรมละครเวทีอักษรฯ" ||
+		clubResp.Data.Description != "Updated club description" {
+		t.Fatalf("partial update wiped fields: %#v err=%v", clubResp.Data, err)
+	}
+
+	// UUID-shaped slug rejected -> 400
+	uuidSlugPayload, _ := json.Marshal(map[string]any{
+		"name": "UUID Slug Club",
+		"slug": uuid.NewString(),
+	})
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/admin/clubs", bytes.NewReader(uuidSlugPayload))
+	req.Header.Set("Content-Type", "application/json")
+	adminRouter.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("POST /admin/clubs UUID slug: got %d want 400", rec.Code)
+	}
+
+	// Duplicate slug conflict -> 409
+	repo.createErr = club.ErrConflict
+	dupPayload, _ := json.Marshal(map[string]any{"name": "Dup Club", "slug": "club-drama"})
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/admin/clubs", bytes.NewReader(dupPayload))
+	req.Header.Set("Content-Type", "application/json")
+	adminRouter.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("POST /admin/clubs duplicate slug: got %d want 409 body=%s", rec.Code, rec.Body.String())
+	}
+	repo.createErr = nil
+
+	// 6. DB error returns 500 without leaking raw DB message
 	repo.listErr = errors.New("pq: secret db error")
 	rec = httptest.NewRecorder()
 	publicRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/clubs", nil))

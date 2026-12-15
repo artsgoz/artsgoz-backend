@@ -67,6 +67,20 @@ func TestAuditHandler_LogsOverviewCSVAndErrors(t *testing.T) {
 		t.Fatalf("Record: %v", err)
 	}
 
+	_, err = svc.Record(context.Background(), audit.RecordInput{
+		ActorName:  "Admin Two",
+		ActorRole:  "admin",
+		Action:     "  +cmd|' /C calc'!A0",
+		EntityType: "document",
+		EntityID:   "doc-123",
+		Detail:     "\n=1+1",
+		Status:     "approved",
+		IPDevice:   "127.0.0.1",
+	})
+	if err != nil {
+		t.Fatalf("Record 2: %v", err)
+	}
+
 	adminRouter := setupAuditRouter(repo, "admin")
 	memberRouter := setupAuditRouter(repo, "member")
 
@@ -87,7 +101,7 @@ func TestAuditHandler_LogsOverviewCSVAndErrors(t *testing.T) {
 		Success bool             `json:"success"`
 		Data    []audit.AuditLog `json:"data"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil || !listResp.Success || len(listResp.Data) != 1 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil || !listResp.Success || len(listResp.Data) != 2 {
 		t.Fatalf("unexpected audit logs response: %s err=%v", rec.Body.String(), err)
 	}
 
@@ -102,8 +116,11 @@ func TestAuditHandler_LogsOverviewCSVAndErrors(t *testing.T) {
 		t.Fatalf("unexpected CSV headers: %v", rec.Header())
 	}
 	body := rec.Body.String()
-	if !strings.HasPrefix(body, "\xEF\xBB\xBF") || !strings.Contains(body, "'=HYPERLINK") {
-		t.Fatalf("expected BOM and neutralized formula in CSV, got: %q", body)
+	if !strings.HasPrefix(body, "\xEF\xBB\xBF") ||
+		!strings.Contains(body, "'=HYPERLINK") ||
+		!strings.Contains(body, "doc-123") ||
+		!strings.Contains(body, "'+cmd") {
+		t.Fatalf("expected BOM, Entity ID, and neutralized formulas in CSV, got: %q", body)
 	}
 
 	// 4. GET /admin/goz-overview & /export
