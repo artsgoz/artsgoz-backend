@@ -18,6 +18,7 @@ import (
 	"github.com/artsgoz/artsgoz-backend/internal/platform/config"
 	"github.com/artsgoz/artsgoz-backend/internal/platform/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 func main() {
@@ -55,10 +56,16 @@ func run() error {
 	seedFiles := []string{
 		filepath.Join("seeds", "cms_roles.sql"),
 		filepath.Join("seeds", "phase1_m0_m3_mock_data.sql"),
+		filepath.Join("seeds", "phase1_real_curricula.sql"),
+		filepath.Join("seeds", "phase1_m5_internships_mock_data.sql"),
 	}
 
 	seedCtx, cancelSeed := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancelSeed()
+
+	seedDB := database.DB.Session(&gorm.Session{
+		Logger: logger.Default.LogMode(logger.Error),
+	})
 
 	for _, file := range seedFiles {
 		raw, err := os.ReadFile(file)
@@ -68,7 +75,7 @@ func run() error {
 			}
 			return fmt.Errorf("read seed %s: %w", file, err)
 		}
-		if err := database.DB.WithContext(seedCtx).Transaction(func(tx *gorm.DB) error {
+		if err := seedDB.WithContext(seedCtx).Transaction(func(tx *gorm.DB) error {
 			return tx.Exec(string(raw)).Error
 		}); err != nil {
 			return fmt.Errorf("execute seed %s: %w", file, err)
