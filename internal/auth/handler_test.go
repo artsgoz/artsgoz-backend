@@ -102,6 +102,14 @@ func (m *fullMockRepo) UpdateProfile(id string, username string, email string, a
 	return nil, nil
 }
 
+func (m *fullMockRepo) UpdateFields(ctx context.Context, id string, updates map[string]any) (*user.User, error) {
+	if u, ok := m.users[id]; ok {
+		u.UpdatedAt = time.Now()
+		return u, nil
+	}
+	return nil, nil
+}
+
 func (m *fullMockRepo) UpdatePassword(id string, passwordHash string) error {
 	if u, ok := m.users[id]; ok {
 		u.PasswordHash = passwordHash

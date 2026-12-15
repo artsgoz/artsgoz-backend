@@ -11,7 +11,12 @@ import (
 type Role string
 
 const (
+	RoleMember     Role = "member"
+	RoleStudent    Role = "student"
+	RoleWriter     Role = "writer"
+	RoleStaff      Role = "staff"
 	RoleEditor     Role = "editor"
+	RoleAdmin      Role = "admin"
 	RoleSuperAdmin Role = "superadmin"
 )
 

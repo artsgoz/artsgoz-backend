@@ -80,6 +80,50 @@ func (m *mockUserRepository) UpdateProfile(id string, username string, email str
 	return nil, nil
 }
 
+func (m *mockUserRepository) UpdateFields(ctx context.Context, id string, updates map[string]any) (*user.User, error) {
+	u, ok := m.users[id]
+	if !ok {
+		return nil, errors.New("user not found")
+	}
+	if v, ok := updates["username"].(string); ok {
+		u.Username = v
+	}
+	if v, ok := updates["avatar_url"].(string); ok {
+		u.AvatarURL = v
+	}
+	if v, ok := updates["full_name"].(string); ok {
+		u.FullName = v
+	}
+	if v, ok := updates["nickname"].(string); ok {
+		u.Nickname = v
+	}
+	if v, ok := updates["phone"].(string); ok {
+		u.Phone = v
+	}
+	if v, ok := updates["student_id"]; ok {
+		if v == nil {
+			u.StudentID = nil
+		} else if s, ok := v.(string); ok {
+			u.StudentID = &s
+		}
+	}
+	if v, ok := updates["pdpa_agreed"].(bool); ok {
+		u.PDPAAgreed = v
+	}
+	if v, ok := updates["pdpa_version"].(string); ok {
+		u.PDPAVersion = v
+	}
+	if v, ok := updates["pdpa_agreed_at"]; ok {
+		if v == nil {
+			u.PDPAAgreedAt = nil
+		} else if t, ok := v.(*time.Time); ok {
+			u.PDPAAgreedAt = t
+		}
+	}
+	u.UpdatedAt = time.Now()
+	return u, nil
+}
+
 func (m *mockUserRepository) UpdatePassword(id string, passwordHash string) error {
 	if u, ok := m.users[id]; ok {
 		u.PasswordHash = passwordHash
@@ -130,6 +174,17 @@ func TestAdminService_UpdateUserRole(t *testing.T) {
 	err = adminSvc.UpdateUserRole("u1", "")
 	if err == nil {
 		t.Fatal("expected error for empty role, got nil")
+	}
+
+	// Invalid unknown role
+	err = adminSvc.UpdateUserRole("u1", "hacker")
+	if err == nil {
+		t.Fatal("expected error for invalid role, got nil")
+	}
+
+	// Valid staff role
+	if err := adminSvc.UpdateUserRole("u1", "staff"); err != nil {
+		t.Fatalf("expected staff role update to succeed, got %v", err)
 	}
 }
 
@@ -204,5 +259,36 @@ func TestAdminService_UnchangedEmailAllowsProfileUpdate(t *testing.T) {
 	profile, err := svc.UpdateProfile("u1", user.UpdateProfileRequest{Email: "person@example.com", Username: "new"})
 	if err != nil || profile.Username != "new" || profile.Email != "person@example.com" {
 		t.Fatalf("profile=%#v, error=%v", profile, err)
+	}
+}
+
+func TestAdminService_PDPAAndStudentProfile(t *testing.T) {
+	repo := newMockUserRepository()
+	repo.users["u1"] = &user.User{ID: "u1", Email: "6640000022@student.chula.ac.th", Username: "student1"}
+	svc := user.NewAdminService(repo)
+
+	status, err := svc.RecordPDPA(context.Background(), "u1", user.UpdatePDPARequest{Agreed: true})
+	if err != nil {
+		t.Fatalf("RecordPDPA error = %v", err)
+	}
+	if !status.Agreed || status.Version != user.DefaultPDPAVersion || status.AgreedAt == nil {
+		t.Fatalf("unexpected PDPA status: %#v", status)
+	}
+
+	got, err := svc.GetPDPA(context.Background(), "u1")
+	if err != nil || !got.Agreed {
+		t.Fatalf("GetPDPA got=%#v err=%v", got, err)
+	}
+
+	sid := "6640000022"
+	updated, err := svc.UpdateProfile("u1", user.UpdateProfileRequest{
+		FullName:  "สมใจ อักษรฯ",
+		StudentID: &sid,
+	})
+	if err != nil {
+		t.Fatalf("UpdateProfile student fields error = %v", err)
+	}
+	if updated.FullName != "สมใจ อักษรฯ" || updated.StudentID == nil || *updated.StudentID != sid {
+		t.Fatalf("unexpected updated user: %#v", updated)
 	}
 }

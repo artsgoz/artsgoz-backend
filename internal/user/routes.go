@@ -24,8 +24,8 @@ func RegisterAdminRoutes(router *gin.RouterGroup, adminHandler *AdminHandler, re
 			"role":    role,
 		})
 	})
-	adminGroup.GET("/users", server.RequireRoles(server.RoleEditor, server.RoleSuperAdmin, server.Role("admin")), adminHandler.GetAllUsers)
-	adminGroup.PUT("/users/:id/role", server.RequireRoles(server.RoleSuperAdmin, server.Role("admin")), adminHandler.UpdateUserRole)
+	adminGroup.GET("/users", server.RequireRoles(server.RoleEditor, server.RoleStaff, server.RoleSuperAdmin, server.RoleAdmin), adminHandler.GetAllUsers)
+	adminGroup.PUT("/users/:id/role", server.RequireRoles(server.RoleSuperAdmin, server.RoleAdmin), adminHandler.UpdateUserRole)
 	adminGroup.GET("/me", adminHandler.GetProfile)
 	adminGroup.PUT("/me", adminHandler.UpdateProfile)
 	adminGroup.PUT("/me/password", adminHandler.ChangePassword)
@@ -39,10 +39,14 @@ func RegisterAdminRoutes(router *gin.RouterGroup, adminHandler *AdminHandler, re
 		userGroup.PUT("/me", adminHandler.UpdateProfile)
 		userGroup.PUT("/password", adminHandler.ChangePassword)
 		userGroup.POST("/avatar", adminHandler.UploadAvatar)
+		userGroup.GET("/pdpa", adminHandler.GetPDPA)
+		userGroup.POST("/pdpa", adminHandler.RecordPDPA)
 	}
 
 	// Direct user profile aliases
 	router.PUT("/me", requireAuth, adminHandler.UpdateProfile)
 	router.PUT("/me/password", requireAuth, adminHandler.ChangePassword)
 	router.POST("/me/avatar", requireAuth, adminHandler.UploadAvatar)
+	router.GET("/me/pdpa", requireAuth, adminHandler.GetPDPA)
+	router.POST("/me/pdpa", requireAuth, adminHandler.RecordPDPA)
 }

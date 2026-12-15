@@ -98,27 +98,28 @@ func (h *AdminHandler) GetProfile(c *gin.Context) {
 		return
 	}
 
-	userData := gin.H{
-		"id":         user.ID,
-		"username":   user.Username,
-		"email":      user.Email,
-		"role":       user.Role,
-		"avatar_url": user.AvatarURL,
-		"created_at": user.CreatedAt,
-		"updated_at": user.UpdatedAt,
-	}
+	userData := buildUserPayload(user)
 
 	c.JSON(http.StatusOK, gin.H{
-		"success":    true,
-		"id":         user.ID,
-		"username":   user.Username,
-		"email":      user.Email,
-		"role":       user.Role,
-		"avatar_url": user.AvatarURL,
-		"created_at": user.CreatedAt,
-		"updated_at": user.UpdatedAt,
-		"user":       userData,
-		"data":       userData,
+		"success":             true,
+		"id":                  user.ID,
+		"username":            user.Username,
+		"email":               user.Email,
+		"role":                user.Role,
+		"avatar_url":          user.AvatarURL,
+		"full_name":           user.FullName,
+		"nickname":            user.Nickname,
+		"phone":               user.Phone,
+		"student_id":          user.StudentID,
+		"curriculum_id":       user.CurriculumID,
+		"minor_department_id": user.MinorDepartmentID,
+		"pdpa_agreed":         user.PDPAAgreed,
+		"pdpa_agreed_at":      user.PDPAAgreedAt,
+		"pdpa_version":        user.PDPAVersion,
+		"created_at":          user.CreatedAt,
+		"updated_at":          user.UpdatedAt,
+		"user":                userData,
+		"data":                userData,
 	})
 }
 
@@ -153,28 +154,115 @@ func (h *AdminHandler) UpdateProfile(c *gin.Context) {
 		return
 	}
 
-	userData := gin.H{
-		"id":         user.ID,
-		"username":   user.Username,
-		"email":      user.Email,
-		"role":       user.Role,
-		"avatar_url": user.AvatarURL,
-		"created_at": user.CreatedAt,
-		"updated_at": user.UpdatedAt,
+	userData := buildUserPayload(user)
+
+	c.JSON(http.StatusOK, gin.H{
+		"success":             true,
+		"message":             "profile updated successfully",
+		"id":                  user.ID,
+		"username":            user.Username,
+		"email":               user.Email,
+		"role":                user.Role,
+		"avatar_url":          user.AvatarURL,
+		"full_name":           user.FullName,
+		"nickname":            user.Nickname,
+		"phone":               user.Phone,
+		"student_id":          user.StudentID,
+		"curriculum_id":       user.CurriculumID,
+		"minor_department_id": user.MinorDepartmentID,
+		"pdpa_agreed":         user.PDPAAgreed,
+		"pdpa_agreed_at":      user.PDPAAgreedAt,
+		"pdpa_version":        user.PDPAVersion,
+		"updated_at":          user.UpdatedAt,
+		"user":                userData,
+		"data":                userData,
+	})
+}
+
+func (h *AdminHandler) GetPDPA(c *gin.Context) {
+	userID := getUserIDFromContext(c)
+	if userID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{
+			"success": false,
+			"error":   gin.H{"code": "UNAUTHORIZED", "message": "authentication required"},
+			"message": "authentication required",
+		})
+		return
+	}
+
+	status, err := h.adminService.GetPDPA(c.Request.Context(), userID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"success": false,
+			"error":   gin.H{"code": "INTERNAL_SERVER_ERROR", "message": err.Error()},
+			"message": err.Error(),
+		})
+		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"success":    true,
-		"message":    "profile updated successfully",
-		"id":         user.ID,
-		"username":   user.Username,
-		"email":      user.Email,
-		"role":       user.Role,
-		"avatar_url": user.AvatarURL,
-		"updated_at": user.UpdatedAt,
-		"user":       userData,
-		"data":       userData,
+		"success": true,
+		"data":    status,
 	})
+}
+
+func (h *AdminHandler) RecordPDPA(c *gin.Context) {
+	userID := getUserIDFromContext(c)
+	if userID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{
+			"success": false,
+			"error":   gin.H{"code": "UNAUTHORIZED", "message": "authentication required"},
+			"message": "authentication required",
+		})
+		return
+	}
+
+	var req UpdatePDPARequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"success": false,
+			"error":   gin.H{"code": "BAD_REQUEST", "message": "invalid request body: " + err.Error()},
+			"message": "invalid request body: " + err.Error(),
+		})
+		return
+	}
+
+	status, err := h.adminService.RecordPDPA(c.Request.Context(), userID, req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"success": false,
+			"error":   gin.H{"code": "BAD_REQUEST", "message": err.Error()},
+			"message": err.Error(),
+		})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "PDPA consent updated",
+		"data":    status,
+	})
+}
+
+func buildUserPayload(user *User) gin.H {
+	return gin.H{
+		"id":                  user.ID,
+		"username":            user.Username,
+		"email":               user.Email,
+		"role":                user.Role,
+		"avatar_url":          user.AvatarURL,
+		"full_name":           user.FullName,
+		"nickname":            user.Nickname,
+		"phone":               user.Phone,
+		"student_id":          user.StudentID,
+		"curriculum_id":       user.CurriculumID,
+		"minor_department_id": user.MinorDepartmentID,
+		"pdpa_agreed":         user.PDPAAgreed,
+		"pdpa_agreed_at":      user.PDPAAgreedAt,
+		"pdpa_version":        user.PDPAVersion,
+		"created_at":          user.CreatedAt,
+		"updated_at":          user.UpdatedAt,
+	}
 }
 
 func (h *AdminHandler) ChangePassword(c *gin.Context) {
