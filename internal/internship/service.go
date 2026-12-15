@@ -3,9 +3,12 @@ package internship
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
+	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -39,6 +42,21 @@ type UpsertInternshipInput struct {
 	IsActive        *bool   `json:"is_active"`
 }
 
+// UpdateInternshipInput supports partial updates: nil fields preserve existing values,
+// while an empty string ("") explicitly clears optional text/date fields.
+type UpdateInternshipInput struct {
+	Company         *string `json:"company"`
+	Position        *string `json:"position"`
+	Detail          *string `json:"detail"`
+	LanguageTag     *string `json:"language_tag"`
+	LogoPlaceholder *string `json:"logo_placeholder"`
+	LogoURL         *string `json:"logo_url"`
+	Location        *string `json:"location"`
+	ApplyURL        *string `json:"apply_url"`
+	Deadline        *string `json:"deadline"` // YYYY-MM-DD or "" to clear
+	IsActive        *bool   `json:"is_active"`
+}
+
 type CreateReviewInput struct {
 	InternshipID    *string `json:"internship_id"`
 	Company         string  `json:"company"`
@@ -59,6 +77,15 @@ type Service struct {
 
 func NewService(repo Repository) *Service {
 	return &Service{repo: repo}
+}
+
+func (s *Service) ListPublicInternships(ctx context.Context, filter ListFilter, userID string) (*InternshipListResult, error) {
+	filter.IncludeInactive = false
+	return s.ListInternships(ctx, filter, userID)
+}
+
+func (s *Service) ListAdminInternships(ctx context.Context, filter ListFilter) (*InternshipListResult, error) {
+	return s.ListInternships(ctx, filter, "")
 }
 
 func (s *Service) ListInternships(ctx context.Context, filter ListFilter, userID string) (*InternshipListResult, error) {
@@ -93,8 +120,31 @@ func (s *Service) ListInternships(ctx context.Context, filter ListFilter, userID
 }
 
 func (s *Service) GetInternshipByID(ctx context.Context, id string) (*Internship, error) {
+	return s.GetPublicInternshipByID(ctx, id, "")
+}
+
+func (s *Service) GetPublicInternshipByID(ctx context.Context, id string, userID string) (*Internship, error) {
 	if _, err := uuid.Parse(id); err != nil {
-		return nil, ErrValidation
+		return nil, fmt.Errorf("%w: invalid internship ID", ErrValidation)
+	}
+	item, err := s.repo.FindInternshipByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if item == nil || !item.IsActive {
+		return nil, ErrNotFound
+	}
+	if userID != "" {
+		if ok, err := s.repo.IsBookmarked(ctx, userID, item.ID); err == nil {
+			item.IsBookmarked = ok
+		}
+	}
+	return item, nil
+}
+
+func (s *Service) GetAdminInternshipByID(ctx context.Context, id string) (*Internship, error) {
+	if _, err := uuid.Parse(id); err != nil {
+		return nil, fmt.Errorf("%w: invalid internship ID", ErrValidation)
 	}
 	item, err := s.repo.FindInternshipByID(ctx, id)
 	if err != nil {
@@ -110,7 +160,13 @@ func (s *Service) CreateInternship(ctx context.Context, input UpsertInternshipIn
 	company := strings.TrimSpace(input.Company)
 	position := strings.TrimSpace(input.Position)
 	if company == "" || position == "" {
-		return nil, errors.New("company and position are required")
+		return nil, fmt.Errorf("%w: company and position are required", ErrValidation)
+	}
+	if err := validateMaxLen("company", company, 255); err != nil {
+		return nil, err
+	}
+	if err := validateMaxLen("position", position, 255); err != nil {
+		return nil, err
 	}
 
 	deadline, err := parseDeadline(input.Deadline)
@@ -119,9 +175,27 @@ func (s *Service) CreateInternship(ctx context.Context, input UpsertInternshipIn
 	}
 
 	langTag := normalizeLanguageTag(input.LanguageTag)
+	if err := validateMaxLen("language_tag", langTag, 50); err != nil {
+		return nil, err
+	}
 	logoPlaceholder := strings.TrimSpace(input.LogoPlaceholder)
 	if logoPlaceholder == "" {
 		logoPlaceholder = defaultLogo(langTag)
+	}
+	if err := validateMaxLen("logo_placeholder", logoPlaceholder, 16); err != nil {
+		return nil, err
+	}
+	location := strings.TrimSpace(input.Location)
+	if err := validateMaxLen("location", location, 255); err != nil {
+		return nil, err
+	}
+	logoURL := strings.TrimSpace(input.LogoURL)
+	if err := validateOptionalHTTPURL("logo_url", logoURL); err != nil {
+		return nil, err
+	}
+	applyURL := strings.TrimSpace(input.ApplyURL)
+	if err := validateOptionalHTTPURL("apply_url", applyURL); err != nil {
+		return nil, err
 	}
 
 	isActive := true
@@ -136,9 +210,9 @@ func (s *Service) CreateInternship(ctx context.Context, input UpsertInternshipIn
 		Detail:          strings.TrimSpace(input.Detail),
 		LanguageTag:     langTag,
 		LogoPlaceholder: logoPlaceholder,
-		LogoURL:         strings.TrimSpace(input.LogoURL),
-		Location:        strings.TrimSpace(input.Location),
-		ApplyURL:        strings.TrimSpace(input.ApplyURL),
+		LogoURL:         logoURL,
+		Location:        location,
+		ApplyURL:        applyURL,
 		Deadline:        deadline,
 		IsActive:        isActive,
 		CreatedAt:       now,
@@ -150,14 +224,9 @@ func (s *Service) CreateInternship(ctx context.Context, input UpsertInternshipIn
 	return item, nil
 }
 
-func (s *Service) UpdateInternship(ctx context.Context, id string, input UpsertInternshipInput) (*Internship, error) {
+func (s *Service) UpdateInternship(ctx context.Context, id string, input UpdateInternshipInput) (*Internship, error) {
 	if _, err := uuid.Parse(id); err != nil {
-		return nil, ErrValidation
-	}
-	company := strings.TrimSpace(input.Company)
-	position := strings.TrimSpace(input.Position)
-	if company == "" || position == "" {
-		return nil, errors.New("company and position are required")
+		return nil, fmt.Errorf("%w: invalid internship ID", ErrValidation)
 	}
 	existing, err := s.repo.FindInternshipByID(ctx, id)
 	if err != nil {
@@ -166,25 +235,77 @@ func (s *Service) UpdateInternship(ctx context.Context, id string, input UpsertI
 	if existing == nil {
 		return nil, ErrNotFound
 	}
-	deadline, err := parseDeadline(input.Deadline)
-	if err != nil {
-		return nil, err
-	}
 
-	langTag := normalizeLanguageTag(input.LanguageTag)
-	existing.Company = company
-	existing.Position = position
-	existing.Detail = strings.TrimSpace(input.Detail)
-	existing.LanguageTag = langTag
-	if logo := strings.TrimSpace(input.LogoPlaceholder); logo != "" {
+	if input.Company != nil {
+		company := strings.TrimSpace(*input.Company)
+		if company == "" {
+			return nil, fmt.Errorf("%w: company cannot be empty", ErrValidation)
+		}
+		if err := validateMaxLen("company", company, 255); err != nil {
+			return nil, err
+		}
+		existing.Company = company
+	}
+	if input.Position != nil {
+		position := strings.TrimSpace(*input.Position)
+		if position == "" {
+			return nil, fmt.Errorf("%w: position cannot be empty", ErrValidation)
+		}
+		if err := validateMaxLen("position", position, 255); err != nil {
+			return nil, err
+		}
+		existing.Position = position
+	}
+	if input.Detail != nil {
+		existing.Detail = strings.TrimSpace(*input.Detail)
+	}
+	if input.LanguageTag != nil {
+		langTag := normalizeLanguageTag(*input.LanguageTag)
+		if err := validateMaxLen("language_tag", langTag, 50); err != nil {
+			return nil, err
+		}
+		existing.LanguageTag = langTag
+	}
+	if input.LogoPlaceholder != nil {
+		logo := strings.TrimSpace(*input.LogoPlaceholder)
+		if logo == "" {
+			logo = defaultLogo(existing.LanguageTag)
+		}
+		if err := validateMaxLen("logo_placeholder", logo, 16); err != nil {
+			return nil, err
+		}
 		existing.LogoPlaceholder = logo
 	} else if existing.LogoPlaceholder == "" {
-		existing.LogoPlaceholder = defaultLogo(langTag)
+		existing.LogoPlaceholder = defaultLogo(existing.LanguageTag)
 	}
-	existing.LogoURL = strings.TrimSpace(input.LogoURL)
-	existing.Location = strings.TrimSpace(input.Location)
-	existing.ApplyURL = strings.TrimSpace(input.ApplyURL)
-	existing.Deadline = deadline
+	if input.LogoURL != nil {
+		logoURL := strings.TrimSpace(*input.LogoURL)
+		if err := validateOptionalHTTPURL("logo_url", logoURL); err != nil {
+			return nil, err
+		}
+		existing.LogoURL = logoURL
+	}
+	if input.Location != nil {
+		location := strings.TrimSpace(*input.Location)
+		if err := validateMaxLen("location", location, 255); err != nil {
+			return nil, err
+		}
+		existing.Location = location
+	}
+	if input.ApplyURL != nil {
+		applyURL := strings.TrimSpace(*input.ApplyURL)
+		if err := validateOptionalHTTPURL("apply_url", applyURL); err != nil {
+			return nil, err
+		}
+		existing.ApplyURL = applyURL
+	}
+	if input.Deadline != nil {
+		deadline, err := parseDeadline(input.Deadline)
+		if err != nil {
+			return nil, err
+		}
+		existing.Deadline = deadline
+	}
 	if input.IsActive != nil {
 		existing.IsActive = *input.IsActive
 	}
@@ -197,7 +318,7 @@ func (s *Service) UpdateInternship(ctx context.Context, id string, input UpsertI
 
 func (s *Service) DeleteInternship(ctx context.Context, id string) error {
 	if _, err := uuid.Parse(id); err != nil {
-		return ErrValidation
+		return fmt.Errorf("%w: invalid internship ID", ErrValidation)
 	}
 	return s.repo.SoftDeleteInternship(ctx, id)
 }
@@ -215,13 +336,13 @@ func (s *Service) ListBookmarks(ctx context.Context, userID string) ([]Internshi
 
 func (s *Service) AddBookmark(ctx context.Context, userID string, internshipID string) error {
 	if _, err := uuid.Parse(internshipID); err != nil {
-		return ErrValidation
+		return fmt.Errorf("%w: invalid internship ID", ErrValidation)
 	}
 	existing, err := s.repo.FindInternshipByID(ctx, internshipID)
 	if err != nil {
 		return err
 	}
-	if existing == nil {
+	if existing == nil || !existing.IsActive {
 		return ErrNotFound
 	}
 	return s.repo.AddBookmark(ctx, userID, internshipID)
@@ -229,7 +350,7 @@ func (s *Service) AddBookmark(ctx context.Context, userID string, internshipID s
 
 func (s *Service) RemoveBookmark(ctx context.Context, userID string, internshipID string) error {
 	if _, err := uuid.Parse(internshipID); err != nil {
-		return ErrValidation
+		return fmt.Errorf("%w: invalid internship ID", ErrValidation)
 	}
 	return s.repo.RemoveBookmark(ctx, userID, internshipID)
 }
@@ -266,7 +387,13 @@ func (s *Service) CreateReview(ctx context.Context, userID string, author string
 	role := strings.TrimSpace(input.Role)
 	content := strings.TrimSpace(input.Content)
 	if company == "" || role == "" || content == "" {
-		return nil, errors.New("company, role, and content are required")
+		return nil, fmt.Errorf("%w: company, role, and content are required", ErrValidation)
+	}
+	if err := validateMaxLen("company", company, 255); err != nil {
+		return nil, err
+	}
+	if err := validateMaxLen("role", role, 255); err != nil {
+		return nil, err
 	}
 
 	rating := input.Rating
@@ -274,22 +401,35 @@ func (s *Service) CreateReview(ctx context.Context, userID string, author string
 		rating = 5
 	}
 	if rating < 1 || rating > 5 {
-		return nil, errors.New("rating must be between 1 and 5")
+		return nil, fmt.Errorf("%w: rating must be between 1 and 5", ErrValidation)
 	}
 
 	var internshipID *string
 	if input.InternshipID != nil && strings.TrimSpace(*input.InternshipID) != "" {
 		v := strings.TrimSpace(*input.InternshipID)
 		if _, err := uuid.Parse(v); err != nil {
-			return nil, errors.New("invalid internship_id")
+			return nil, fmt.Errorf("%w: invalid internship_id", ErrValidation)
+		}
+		existing, err := s.repo.FindInternshipByID(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		if existing == nil {
+			return nil, fmt.Errorf("%w: internship not found", ErrValidation)
 		}
 		internshipID = &v
 	}
 
 	langTag := normalizeLanguageTag(input.LanguageTag)
+	if err := validateMaxLen("language_tag", langTag, 50); err != nil {
+		return nil, err
+	}
 	logo := strings.TrimSpace(input.LogoPlaceholder)
 	if logo == "" {
 		logo = defaultLogo(langTag)
+	}
+	if err := validateMaxLen("logo_placeholder", logo, 16); err != nil {
+		return nil, err
 	}
 
 	var uid *string
@@ -323,21 +463,21 @@ func (s *Service) CreateReview(ctx context.Context, userID string, author string
 
 func (s *Service) ApproveReview(ctx context.Context, id string) error {
 	if _, err := uuid.Parse(id); err != nil {
-		return ErrValidation
+		return fmt.Errorf("%w: invalid review ID", ErrValidation)
 	}
 	return s.repo.UpdateReviewStatus(ctx, id, "approved", "")
 }
 
 func (s *Service) RejectReview(ctx context.Context, id string, reason string) error {
 	if _, err := uuid.Parse(id); err != nil {
-		return ErrValidation
+		return fmt.Errorf("%w: invalid review ID", ErrValidation)
 	}
 	return s.repo.UpdateReviewStatus(ctx, id, "rejected", strings.TrimSpace(reason))
 }
 
 func (s *Service) DeleteReview(ctx context.Context, id string) error {
 	if _, err := uuid.Parse(id); err != nil {
-		return ErrValidation
+		return fmt.Errorf("%w: invalid review ID", ErrValidation)
 	}
 	return s.repo.DeleteReview(ctx, id)
 }
@@ -383,7 +523,25 @@ func parseDeadline(raw *string) (*time.Time, error) {
 	}
 	t, err := time.Parse("2006-01-02", strings.TrimSpace(*raw))
 	if err != nil {
-		return nil, errors.New("deadline must be formatted as YYYY-MM-DD")
+		return nil, fmt.Errorf("%w: deadline must be formatted as YYYY-MM-DD", ErrValidation)
 	}
 	return &t, nil
+}
+
+func validateMaxLen(field, val string, max int) error {
+	if utf8.RuneCountInString(val) > max {
+		return fmt.Errorf("%w: %s must be at most %d characters", ErrValidation, field, max)
+	}
+	return nil
+}
+
+func validateOptionalHTTPURL(field, raw string) error {
+	if raw == "" {
+		return nil
+	}
+	parsed, err := url.ParseRequestURI(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return fmt.Errorf("%w: %s must be a valid http or https URL", ErrValidation, field)
+	}
+	return nil
 }

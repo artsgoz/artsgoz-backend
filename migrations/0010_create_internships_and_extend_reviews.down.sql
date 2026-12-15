@@ -1,4 +1,7 @@
 -- Migration: 0010_create_internships_and_extend_reviews.down.sql
+ALTER TABLE reviews DROP CONSTRAINT IF EXISTS chk_reviews_status;
+ALTER TABLE reviews DROP CONSTRAINT IF EXISTS chk_reviews_rating;
+
 DROP INDEX IF EXISTS idx_reviews_internship_id;
 DROP INDEX IF EXISTS idx_reviews_language_tag;
 

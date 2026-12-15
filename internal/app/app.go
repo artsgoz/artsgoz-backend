@@ -119,6 +119,7 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 	internshipHandler := internship.NewHandler(internship.NewService(internship.NewGormRepository(db)))
 	communityHandler := community.NewHandler(community.NewService(community.NewGormRepository(db)), db)
 	contactRateLimit := server.RateLimit(5, 10*time.Minute)
+	reviewRateLimit := server.RateLimit(5, 10*time.Minute)
 	adminRoles := server.RequireRoles(server.RoleEditor, server.RoleStaff, server.RoleSuperAdmin, server.RoleAdmin)
 	var storage media.StorageProvider = media.NewLocalStorageProvider(cfg.UploadDir, cfg.UploadBaseURL)
 	if cfg.StorageBucket != "" {
@@ -146,6 +147,7 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 		internship.RegisterRoutes(api, internshipHandler, requireAuth, internship.RouteOptions{
 			OptionalAuth:     optionalAuth,
 			AdminMiddlewares: []gin.HandlerFunc{requireAuth, adminRoles},
+			ReviewRateLimit:  reviewRateLimit,
 		})
 	}
 }

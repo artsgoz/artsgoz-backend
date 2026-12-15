@@ -1,10 +1,14 @@
 package internship
 
-import "github.com/gin-gonic/gin"
+import (
+	"github.com/artsgoz/artsgoz-backend/internal/server"
+	"github.com/gin-gonic/gin"
+)
 
 type RouteOptions struct {
 	OptionalAuth     gin.HandlerFunc
 	AdminMiddlewares []gin.HandlerFunc
+	ReviewRateLimit  gin.HandlerFunc
 }
 
 func RegisterRoutes(router *gin.RouterGroup, handler *Handler, requireAuth gin.HandlerFunc, opts ...RouteOptions) {
@@ -13,37 +17,48 @@ func RegisterRoutes(router *gin.RouterGroup, handler *Handler, requireAuth gin.H
 		opt = opts[0]
 	}
 
-	listHandlers := []gin.HandlerFunc{}
-	if opt.OptionalAuth != nil {
-		listHandlers = append(listHandlers, opt.OptionalAuth)
+	withOptionalAuth := func(h gin.HandlerFunc) []gin.HandlerFunc {
+		if opt.OptionalAuth != nil {
+			return []gin.HandlerFunc{opt.OptionalAuth, h}
+		}
+		return []gin.HandlerFunc{h}
 	}
-	listHandlers = append(listHandlers, handler.ListInternships)
 
 	// Open Internships
 	internships := router.Group("/internships")
 	{
-		internships.GET("", listHandlers...)
+		internships.GET("", withOptionalAuth(handler.ListPublicInternships)...)
 		internships.GET("/bookmarks", requireAuth, handler.ListBookmarks)
-		internships.GET("/:id", handler.GetInternship)
+		internships.GET("/:id", withOptionalAuth(handler.GetPublicInternship)...)
 		internships.POST("/:id/bookmark", requireAuth, handler.AddBookmark)
 		internships.DELETE("/:id/bookmark", requireAuth, handler.RemoveBookmark)
 	}
 
-	// Reviews (public list + authenticated submit)
+	// Reviews (public list + authenticated submit with optional rate limiting)
+	createReviewHandlers := []gin.HandlerFunc{requireAuth}
+	if opt.ReviewRateLimit != nil {
+		createReviewHandlers = append(createReviewHandlers, opt.ReviewRateLimit)
+	}
+	createReviewHandlers = append(createReviewHandlers, handler.CreateReview)
+
 	reviews := router.Group("/reviews")
 	{
 		reviews.GET("", handler.ListPublicReviews)
-		reviews.POST("", requireAuth, handler.CreateReview)
+		reviews.POST("", createReviewHandlers...)
 	}
 
-	// Admin Internship & Review Management
+	// Admin Internship & Review Management (fail-closed if AdminMiddlewares not specified)
 	adminMiddlewares := opt.AdminMiddlewares
 	if len(adminMiddlewares) == 0 {
-		adminMiddlewares = []gin.HandlerFunc{requireAuth}
+		adminMiddlewares = []gin.HandlerFunc{
+			requireAuth,
+			server.RequireRoles(server.RoleEditor, server.RoleStaff, server.RoleSuperAdmin, server.RoleAdmin),
+		}
 	}
 	admin := router.Group("/admin", adminMiddlewares...)
 	{
-		admin.GET("/internships", handler.ListInternships)
+		admin.GET("/internships", handler.ListAdminInternships)
+		admin.GET("/internships/:id", handler.GetAdminInternship)
 		admin.POST("/internships", handler.CreateInternship)
 		admin.PUT("/internships/:id", handler.UpdateInternship)
 		admin.DELETE("/internships/:id", handler.DeleteInternship)

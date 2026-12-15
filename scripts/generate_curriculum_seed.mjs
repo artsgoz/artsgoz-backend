@@ -85,6 +85,20 @@ function sqlStr(val) {
   return `'${String(val ?? '').replace(/'/g, "''")}'`;
 }
 
+function cleanCourseName(raw) {
+  return String(raw ?? '')
+    .trim()
+    .replace(/^(?:ว\)>|ว\)|กว\))\s*/, '')
+    .replace(/^ก(การ|กวีนิพนธ์|วรรณคดี)/, '$1')
+    .replace(/^ว(วิวัฒนาการ)/, '$1')
+    .replace(/^แนามวิทยา/, 'นามวิทยา')
+    .replace(/^แนบบเรียน/, 'แบบเรียน')
+    .replace(/^กวทากยสัมพันธ์/, 'วากยสัมพันธ์')
+    .replace(/\s*\d+\s*(?:\(\d+-\d+-\d+\)|หน่วยกิต)\s*$/, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 function parseRevisionYear(revision) {
   const match = String(revision || '').match(/(25\d{2})/);
   return match ? match[1] : '2566';
@@ -148,7 +162,7 @@ function main() {
       section: 'OTHERS',
     };
     lines.push(
-      `INSERT INTO departments (code, name, section, website, facebook_url, phone) VALUES (${sqlStr(code)}, ${sqlStr(meta.name)}, ${sqlStr(meta.section)}, 'https://www.arts.chula.ac.th', '', '') ON CONFLICT (code) DO NOTHING;`,
+      `INSERT INTO departments (code, name, section, website, facebook_url, phone) VALUES (${sqlStr(code)}, ${sqlStr(meta.name)}, ${sqlStr(meta.section)}, 'https://www.arts.chula.ac.th', '', '') ON CONFLICT DO NOTHING;`,
     );
   }
   lines.push('');
@@ -158,7 +172,7 @@ function main() {
   const upsertCourseEntry = (codeRaw, nameRaw, creditsRaw, deptCode, preferOverwrite = false) => {
     const code = String(codeRaw || '').trim();
     if (!code || code.length > 20) return;
-    const name = String(nameRaw || '').trim();
+    const name = cleanCourseName(nameRaw);
     if (!name) return;
     const credits = Number(creditsRaw) > 0 ? Number(creditsRaw) : 3;
     if (!courseMap.has(code) || preferOverwrite) {

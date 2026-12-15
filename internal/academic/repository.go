@@ -6,7 +6,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/artsgoz/artsgoz-backend/internal/professor"
 	"github.com/artsgoz/artsgoz-backend/internal/user"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -15,6 +17,8 @@ type Repository interface {
 	ListCurricula(ctx context.Context, filter CurriculumFilter) ([]Curriculum, error)
 	FindCurriculumByID(ctx context.Context, id string) (*Curriculum, error)
 	FindMinorCurriculumByDepartmentID(ctx context.Context, departmentID string) (*Curriculum, error)
+	FindSectionByID(ctx context.Context, sectionID string) (*SectionCurriculum, error)
+	DepartmentExists(ctx context.Context, departmentID string) (bool, error)
 	CreateCurriculum(ctx context.Context, c *Curriculum) error
 	CreateSectionCurriculum(ctx context.Context, s *SectionCurriculum) error
 	CreateCourse(ctx context.Context, course *Course, sc *SectionCourse) error
@@ -114,16 +118,49 @@ func (r *GormRepository) FindMinorCurriculumByDepartmentID(ctx context.Context, 
 	return &item, nil
 }
 
+func (r *GormRepository) FindSectionByID(ctx context.Context, sectionID string) (*SectionCurriculum, error) {
+	var item SectionCurriculum
+	err := r.db.WithContext(ctx).Where("id = ?", sectionID).Take(&item).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
+func (r *GormRepository) DepartmentExists(ctx context.Context, departmentID string) (bool, error) {
+	var count int64
+	err := r.db.WithContext(ctx).Model(&professor.Department{}).Where("id = ?", departmentID).Count(&count).Error
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 func (r *GormRepository) CreateCurriculum(ctx context.Context, c *Curriculum) error {
-	return r.db.WithContext(ctx).Create(c).Error
+	if err := r.db.WithContext(ctx).Create(c).Error; err != nil {
+		if isUniqueViolation(err) {
+			return ErrConflict
+		}
+		return err
+	}
+	return nil
 }
 
 func (r *GormRepository) CreateSectionCurriculum(ctx context.Context, s *SectionCurriculum) error {
-	return r.db.WithContext(ctx).Create(s).Error
+	if err := r.db.WithContext(ctx).Create(s).Error; err != nil {
+		if isUniqueViolation(err) {
+			return ErrConflict
+		}
+		return err
+	}
+	return nil
 }
 
 func (r *GormRepository) CreateCourse(ctx context.Context, course *Course, sc *SectionCourse) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(course).Error; err != nil {
 			return err
 		}
@@ -134,6 +171,21 @@ func (r *GormRepository) CreateCourse(ctx context.Context, course *Course, sc *S
 		}
 		return nil
 	})
+	if isUniqueViolation(err) {
+		return ErrConflict
+	}
+	return err
+}
+
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
 func (r *GormRepository) GetUserProfile(ctx context.Context, userID string) (*user.User, error) {

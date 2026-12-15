@@ -18,6 +18,7 @@ type Repository interface {
 	SoftDeleteInternship(ctx context.Context, id string) error
 
 	ListUserBookmarkIDs(ctx context.Context, userID string) ([]string, error)
+	IsBookmarked(ctx context.Context, userID string, internshipID string) (bool, error)
 	ListBookmarkedInternships(ctx context.Context, userID string) ([]Internship, error)
 	AddBookmark(ctx context.Context, userID string, internshipID string) error
 	RemoveBookmark(ctx context.Context, userID string, internshipID string) error
@@ -112,6 +113,18 @@ func (r *GormRepository) ListUserBookmarkIDs(ctx context.Context, userID string)
 		Where("user_id = ?", userID).
 		Pluck("internship_id", &ids).Error
 	return ids, err
+}
+
+func (r *GormRepository) IsBookmarked(ctx context.Context, userID string, internshipID string) (bool, error) {
+	var count int64
+	err := r.db.WithContext(ctx).
+		Model(&InternshipBookmark{}).
+		Where("user_id = ? AND internship_id = ?", userID, internshipID).
+		Count(&count).Error
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }
 
 func (r *GormRepository) ListBookmarkedInternships(ctx context.Context, userID string) ([]Internship, error) {

@@ -73,6 +73,10 @@ func (r *stubRepo) ListUserBookmarkIDs(ctx context.Context, userID string) ([]st
 	return ids, nil
 }
 
+func (r *stubRepo) IsBookmarked(ctx context.Context, userID string, internshipID string) (bool, error) {
+	return r.bookmarks[userID][internshipID], nil
+}
+
 func (r *stubRepo) ListBookmarkedInternships(ctx context.Context, userID string) ([]internship.Internship, error) {
 	var out []internship.Internship
 	for id := range r.bookmarks[userID] {

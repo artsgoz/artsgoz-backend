@@ -1,6 +1,9 @@
 package academic
 
-import "github.com/gin-gonic/gin"
+import (
+	"github.com/artsgoz/artsgoz-backend/internal/server"
+	"github.com/gin-gonic/gin"
+)
 
 func RegisterRoutes(router *gin.RouterGroup, handler *Handler, requireAuth gin.HandlerFunc, adminMiddleware ...gin.HandlerFunc) {
 	// Public Curricula endpoints
@@ -21,8 +24,14 @@ func RegisterRoutes(router *gin.RouterGroup, handler *Handler, requireAuth gin.H
 		tracking.DELETE("/subjects/custom/:courseId", handler.DeleteCustomSubject)
 	}
 
-	// Admin Curriculum & Course Management
-	admin := router.Group("/admin", append([]gin.HandlerFunc{requireAuth}, adminMiddleware...)...)
+	// Admin Curriculum & Course Management (fail-closed if no role middleware supplied)
+	adminMiddlewares := []gin.HandlerFunc{requireAuth}
+	if len(adminMiddleware) > 0 {
+		adminMiddlewares = append(adminMiddlewares, adminMiddleware...)
+	} else {
+		adminMiddlewares = append(adminMiddlewares, server.RequireRoles(server.RoleEditor, server.RoleStaff, server.RoleSuperAdmin, server.RoleAdmin))
+	}
+	admin := router.Group("/admin", adminMiddlewares...)
 	{
 		admin.POST("/curricula", handler.CreateCurriculum)
 		admin.POST("/curricula/:id/sections", handler.CreateSection)

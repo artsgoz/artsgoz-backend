@@ -39,3 +39,17 @@ ALTER TABLE reviews ADD COLUMN IF NOT EXISTS reject_reason TEXT NOT NULL DEFAULT
 
 CREATE INDEX IF NOT EXISTS idx_reviews_language_tag ON reviews(language_tag);
 CREATE INDEX IF NOT EXISTS idx_reviews_internship_id ON reviews(internship_id);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_reviews_rating') THEN
+        ALTER TABLE reviews
+            ADD CONSTRAINT chk_reviews_rating
+            CHECK (rating BETWEEN 1 AND 5);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_reviews_status') THEN
+        ALTER TABLE reviews
+            ADD CONSTRAINT chk_reviews_status
+            CHECK (status IN ('pending', 'approved', 'rejected'));
+    END IF;
+END $$;

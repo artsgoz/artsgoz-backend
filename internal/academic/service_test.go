@@ -11,6 +11,7 @@ import (
 
 type stubRepo struct {
 	users          map[string]*user.User
+	departments    map[string]bool
 	curricula      map[string]*academic.Curriculum
 	courses        map[string]*academic.Course
 	studentCourses map[string]academic.StudentCourse // key: userID:courseID
@@ -73,6 +74,7 @@ func newStubRepo() (*stubRepo, string, string, string, string) {
 		users: map[string]*user.User{
 			userID: {ID: userID, Username: "student", Email: "6640000022@student.chula.ac.th"},
 		},
+		departments:    map[string]bool{curr.DepartmentID: true},
 		curricula:      map[string]*academic.Curriculum{currID: curr},
 		courses:        map[string]*academic.Course{courseID: c},
 		studentCourses: map[string]academic.StudentCourse{},
@@ -99,6 +101,22 @@ func (r *stubRepo) FindMinorCurriculumByDepartmentID(ctx context.Context, depart
 		}
 	}
 	return nil, nil
+}
+
+func (r *stubRepo) FindSectionByID(ctx context.Context, sectionID string) (*academic.SectionCurriculum, error) {
+	for _, c := range r.curricula {
+		for i := range c.Sections {
+			if c.Sections[i].ID == sectionID {
+				sec := c.Sections[i]
+				return &sec, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+func (r *stubRepo) DepartmentExists(ctx context.Context, departmentID string) (bool, error) {
+	return r.departments[departmentID], nil
 }
 
 func (r *stubRepo) CreateCurriculum(ctx context.Context, c *academic.Curriculum) error {
@@ -133,6 +151,9 @@ func (r *stubRepo) ListStudentCourses(ctx context.Context, userID string) ([]aca
 	out := []academic.StudentCourse{}
 	for _, sc := range r.studentCourses {
 		if sc.UserID == userID {
+			if sc.Course == nil {
+				sc.Course = r.courses[sc.CourseID]
+			}
 			out = append(out, sc)
 		}
 	}
@@ -256,6 +277,7 @@ func TestAcademicService_MinorCatalogAttachesToMinorSection(t *testing.T) {
 		Name:        "ภาษาญี่ปุ่นธุรกิจ",
 		CreditCount: 3,
 	}
+	repo.departments[minorDeptID] = true
 	repo.courses[minorCourseID] = minorCourse
 	repo.curricula[minorCurrID] = &academic.Curriculum{
 		ID:           minorCurrID,
@@ -309,5 +331,100 @@ func TestAcademicService_MinorCatalogAttachesToMinorSection(t *testing.T) {
 	}
 	if !foundMinor {
 		t.Fatalf("expected minor catalog course %s to be attached under MINOR section, got %#v", minorCourseID, overview.Subjects)
+	}
+}
+
+func TestAcademicService_PartialProfileUpdateAndOverrideValidation(t *testing.T) {
+	repo, userID, currID, _, _ := newStubRepo()
+	minorDeptID := uuid.NewString()
+	repo.departments[minorDeptID] = true
+
+	// Add a minor-only curriculum to ensure it cannot be selected as primary curriculum
+	minorCurrID := uuid.NewString()
+	repo.curricula[minorCurrID] = &academic.Curriculum{
+		ID:           minorCurrID,
+		Code:         "jp-2566-minor",
+		Name:         "Minor JP",
+		DepartmentID: minorDeptID,
+		TrackType:    "MINOR",
+		ActiveYear:   "2566",
+		IsActive:     true,
+	}
+
+	svc := academic.NewService(repo)
+	ctx := context.Background()
+
+	// 1. Set curriculum_id first
+	if _, err := svc.UpdateStudentProfile(ctx, userID, academic.UpdateProfileInput{
+		CurriculumID: &currID,
+	}); err != nil {
+		t.Fatalf("set curriculum_id: %v", err)
+	}
+
+	// 2. Partial update setting only minor_department_id MUST preserve curriculum_id
+	profile, err := svc.UpdateStudentProfile(ctx, userID, academic.UpdateProfileInput{
+		MinorDepartmentID: &minorDeptID,
+	})
+	if err != nil {
+		t.Fatalf("partial update minor_department_id: %v", err)
+	}
+	if profile.CurriculumID == nil || *profile.CurriculumID != currID {
+		t.Fatalf("curriculum_id was wiped on partial update: got %#v", profile.CurriculumID)
+	}
+	if profile.MinorDepartmentID == nil || *profile.MinorDepartmentID != minorDeptID {
+		t.Fatalf("minor_department_id not set: got %#v", profile.MinorDepartmentID)
+	}
+
+	// 3. Clearing minor_department_id with empty string "" clears only minor_department_id
+	empty := ""
+	profile, err = svc.UpdateStudentProfile(ctx, userID, academic.UpdateProfileInput{
+		MinorDepartmentID: &empty,
+	})
+	if err != nil {
+		t.Fatalf("clear minor_department_id: %v", err)
+	}
+	if profile.MinorDepartmentID != nil || profile.CurriculumID == nil || *profile.CurriculumID != currID {
+		t.Fatalf("unexpected profile after clear: %#v", profile)
+	}
+
+	// 4. Selecting MINOR curriculum as primary curriculum fails with ErrValidation
+	if _, err := svc.UpdateStudentProfile(ctx, userID, academic.UpdateProfileInput{
+		CurriculumID: &minorCurrID,
+	}); err == nil {
+		t.Fatal("expected error when selecting MINOR track as primary curriculum")
+	}
+
+	// 5. GetTrackingOverview with nonexistent override curriculum_id returns ErrNotFound
+	if _, err := svc.GetTrackingOverview(ctx, userID, uuid.NewString()); err == nil {
+		t.Fatal("expected ErrNotFound for nonexistent override curriculum_id")
+	}
+
+	// 6. Standard course outside the curriculum tracked in student_courses still appears in overview
+	extraCourseID := uuid.NewString()
+	repo.courses[extraCourseID] = &academic.Course{
+		ID:          extraCourseID,
+		CourseCode:  "2209101",
+		Name:        "วิชาเลือกนอกหลักสูตร",
+		CreditCount: 3,
+	}
+	if _, err := svc.UpsertStudentCourse(ctx, userID, extraCourseID, academic.UpsertStudentCourseInput{
+		Semester:  3,
+		Grade:     "A",
+		Completed: true,
+	}); err != nil {
+		t.Fatalf("UpsertStudentCourse extra: %v", err)
+	}
+	overview, err := svc.GetTrackingOverview(ctx, userID, "")
+	if err != nil {
+		t.Fatalf("GetTrackingOverview: %v", err)
+	}
+	foundExtra := false
+	for _, s := range overview.Subjects {
+		if s.CourseID == extraCourseID && s.Completed {
+			foundExtra = true
+		}
+	}
+	if !foundExtra {
+		t.Fatalf("expected non-curriculum tracked course %s in overview", extraCourseID)
 	}
 }
