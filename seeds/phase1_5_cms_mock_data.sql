@@ -14,8 +14,8 @@ INSERT INTO home_banners (
     'ติดตามประกาศสำคัญ ข้อมูลอาจารย์ หลักสูตร การฝึกงาน แบบฟอร์มคำร้อง และชมรมทั้งหมดได้ในที่เดียว',
     'ประกาศสำคัญ',
     'ดูบริการนิสิต',
-    'https://images.unsplash.com/photo-1523050854058-8df90110c9f1?q=80&w=1600&fit=crop',
-    'https://images.unsplash.com/photo-1523050854058-8df90110c9f1?q=80&w=800&fit=crop',
+    'https://images.unsplash.com/photo-1524178232363-1fb2b075b655?q=80&w=1600&fit=crop',
+    'https://images.unsplash.com/photo-1524178232363-1fb2b075b655?q=80&w=800&fit=crop',
     '/student-services',
     1, TRUE
   ),
