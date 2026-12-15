@@ -73,8 +73,8 @@ func TestMigrationFilesHaveUniquePairedVersions(t *testing.T) {
 		}
 	}
 
-	if len(ups) < 10 {
-		t.Fatalf("expected at least 10 up migrations, found %d", len(ups))
+	if len(ups) < 12 {
+		t.Fatalf("expected at least 12 up migrations, found %d", len(ups))
 	}
 
 	versions := make([]string, 0, len(ups))
