@@ -36,6 +36,10 @@ var ErrEmailAlreadyExists = errors.New("email already registered")
 
 var ErrFirebaseUIDAlreadyLinked = errors.New("profile is already linked to another Firebase account")
 
+var ErrUserNotFound = errors.New("user not found")
+
+var ErrConflict = errors.New("duplicate value violates unique constraint")
+
 const uniqueViolation = "23505"
 
 var _ UserRepository = (*GormRepository)(nil)
@@ -146,19 +150,19 @@ func (r *GormRepository) GetAllUsers() ([]*User, error) {
 
 func (r *GormRepository) UpdateRole(id string, role string) error {
 	result := r.db.Model(&User{}).Where("id = ?", id).Updates(map[string]any{
-		"role": role, "updated_at": time.Now(),
+		"role": role, "updated_at": time.Now().UTC(),
 	})
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected == 0 {
-		return errors.New("user not found")
+		return ErrUserNotFound
 	}
 	return nil
 }
 
 func (r *GormRepository) UpdateProfile(id string, username string, email string, avatarURL string) (*User, error) {
-	updates := map[string]any{"updated_at": time.Now()}
+	updates := map[string]any{"updated_at": time.Now().UTC()}
 	if username != "" {
 		updates["username"] = username
 	}
@@ -168,14 +172,7 @@ func (r *GormRepository) UpdateProfile(id string, username string, email string,
 	if avatarURL != "" {
 		updates["avatar_url"] = avatarURL
 	}
-	result := r.db.Model(&User{}).Where("id = ?", id).Updates(updates)
-	if result.Error != nil {
-		return nil, result.Error
-	}
-	if result.RowsAffected == 0 {
-		return nil, errors.New("user not found")
-	}
-	return r.FindByID(context.Background(), id)
+	return r.UpdateFields(context.Background(), id, updates)
 }
 
 func (r *GormRepository) UpdateFields(ctx context.Context, id string, updates map[string]any) (*User, error) {
@@ -185,10 +182,17 @@ func (r *GormRepository) UpdateFields(ctx context.Context, id string, updates ma
 	updates["updated_at"] = time.Now().UTC()
 	result := r.db.WithContext(ctx).Model(&User{}).Where("id = ?", id).Updates(updates)
 	if result.Error != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(result.Error, &pgErr) && pgErr.Code == uniqueViolation {
+			return nil, fmt.Errorf("%w: %s", ErrConflict, pgErr.ConstraintName)
+		}
+		if errors.Is(result.Error, gorm.ErrDuplicatedKey) {
+			return nil, ErrConflict
+		}
 		return nil, result.Error
 	}
 	if result.RowsAffected == 0 {
-		return nil, errors.New("user not found")
+		return nil, ErrUserNotFound
 	}
 	return r.FindByID(ctx, id)
 }
@@ -196,13 +200,13 @@ func (r *GormRepository) UpdateFields(ctx context.Context, id string, updates ma
 func (r *GormRepository) UpdatePassword(id string, passwordHash string) error {
 	result := r.db.Model(&User{}).Where("id = ?", id).Updates(map[string]any{
 		"password_hash": passwordHash,
-		"updated_at":    time.Now(),
+		"updated_at":    time.Now().UTC(),
 	})
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected == 0 {
-		return errors.New("user not found")
+		return ErrUserNotFound
 	}
 	return nil
 }

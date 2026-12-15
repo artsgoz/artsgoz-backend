@@ -17,6 +17,7 @@ import (
 
 	"github.com/artsgoz/artsgoz-backend/internal/platform/config"
 	"github.com/artsgoz/artsgoz-backend/internal/platform/postgres"
+	"gorm.io/gorm"
 )
 
 func main() {
@@ -67,7 +68,9 @@ func run() error {
 			}
 			return fmt.Errorf("read seed %s: %w", file, err)
 		}
-		if err := database.DB.WithContext(seedCtx).Exec(string(raw)).Error; err != nil {
+		if err := database.DB.WithContext(seedCtx).Transaction(func(tx *gorm.DB) error {
+			return tx.Exec(string(raw)).Error
+		}); err != nil {
 			return fmt.Errorf("execute seed %s: %w", file, err)
 		}
 		log.Printf("applied seed: %s", file)

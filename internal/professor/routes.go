@@ -7,14 +7,15 @@ func RegisterRoutes(router *gin.RouterGroup, handler *Handler, adminMiddleware .
 
 	professors := router.Group("/professors")
 	{
-		professors.GET("", handler.List)
+		professors.GET("", handler.ListPublic)
 		professors.GET("/filters", handler.GetFilters)
 		professors.GET("/:id", handler.Get)
 	}
 
 	admin := router.Group("/admin/professors", adminMiddleware...)
 	{
-		admin.GET("", handler.List)
+		admin.GET("", handler.ListAdmin)
+		admin.GET("/:id", handler.GetAdmin)
 		admin.POST("", handler.Create)
 		admin.PUT("/:id", handler.Update)
 		admin.DELETE("/:id", handler.Delete)

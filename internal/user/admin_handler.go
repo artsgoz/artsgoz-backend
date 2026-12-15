@@ -1,6 +1,7 @@
 package user
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -13,22 +14,45 @@ import (
 
 type AdminHandler struct {
 	adminService AdminService
+	uploadDir    string
 }
 
-func NewAdminHandler(u AdminService) *AdminHandler {
+func NewAdminHandler(u AdminService, uploadDir ...string) *AdminHandler {
+	dir := "uploads"
+	if len(uploadDir) > 0 && strings.TrimSpace(uploadDir[0]) != "" {
+		dir = strings.TrimSpace(uploadDir[0])
+	}
 	return &AdminHandler{
 		adminService: u,
+		uploadDir:    dir,
+	}
+}
+
+func writeUserError(c *gin.Context, status int, code, message string) {
+	c.JSON(status, gin.H{
+		"success": false,
+		"error":   gin.H{"code": code, "message": message},
+		"message": message,
+	})
+}
+
+func writeServiceError(c *gin.Context, err error, fallbackMessage string) {
+	switch {
+	case errors.Is(err, ErrValidation), errors.Is(err, ErrFirebaseCredentialsManaged):
+		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", err.Error())
+	case errors.Is(err, ErrUserNotFound):
+		writeUserError(c, http.StatusNotFound, "NOT_FOUND", err.Error())
+	case errors.Is(err, ErrConflict):
+		writeUserError(c, http.StatusConflict, "CONFLICT", "resource already exists")
+	default:
+		writeUserError(c, http.StatusInternalServerError, "INTERNAL_SERVER_ERROR", fallbackMessage)
 	}
 }
 
 func (h *AdminHandler) GetAllUsers(c *gin.Context) {
 	users, err := h.adminService.GetAllUsers()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "INTERNAL_SERVER_ERROR", "message": "failed to retrieve user data: " + err.Error()},
-			"message": "failed to retrieve user data: " + err.Error(),
-		})
+		writeUserError(c, http.StatusInternalServerError, "INTERNAL_SERVER_ERROR", "failed to retrieve user data")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -44,30 +68,18 @@ func (h *AdminHandler) UpdateUserRole(c *gin.Context) {
 		id = c.Param("uid")
 	}
 	if id == "" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "BAD_REQUEST", "message": "user ID is required"},
-			"message": "user ID is required",
-		})
+		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "user ID is required")
 		return
 	}
 
 	var req UpdateRoleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "BAD_REQUEST", "message": "invalid request body: " + err.Error()},
-			"message": "invalid request body: " + err.Error(),
-		})
+		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "invalid request body")
 		return
 	}
 
 	if err := h.adminService.UpdateUserRole(id, req.Role); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "BAD_REQUEST", "message": err.Error()},
-			"message": err.Error(),
-		})
+		writeServiceError(c, err, "failed to update user role")
 		return
 	}
 
@@ -80,21 +92,13 @@ func (h *AdminHandler) UpdateUserRole(c *gin.Context) {
 func (h *AdminHandler) GetProfile(c *gin.Context) {
 	userID := getUserIDFromContext(c)
 	if userID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "UNAUTHORIZED", "message": "authentication required"},
-			"message": "authentication required",
-		})
+		writeUserError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
 		return
 	}
 
-	user, err := h.adminService.GetProfile(userID)
+	user, err := h.adminService.GetProfile(c.Request.Context(), userID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "INTERNAL_SERVER_ERROR", "message": "failed to retrieve user data: " + err.Error()},
-			"message": "failed to retrieve user data: " + err.Error(),
-		})
+		writeServiceError(c, err, "failed to retrieve user data")
 		return
 	}
 
@@ -126,31 +130,19 @@ func (h *AdminHandler) GetProfile(c *gin.Context) {
 func (h *AdminHandler) UpdateProfile(c *gin.Context) {
 	userID := getUserIDFromContext(c)
 	if userID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "UNAUTHORIZED", "message": "authentication required"},
-			"message": "authentication required",
-		})
+		writeUserError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
 		return
 	}
 
 	var req UpdateProfileRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "BAD_REQUEST", "message": "invalid request body: " + err.Error()},
-			"message": "invalid request body: " + err.Error(),
-		})
+		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "invalid request body")
 		return
 	}
 
-	user, err := h.adminService.UpdateProfile(userID, req)
+	user, err := h.adminService.UpdateProfile(c.Request.Context(), userID, req)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "BAD_REQUEST", "message": err.Error()},
-			"message": err.Error(),
-		})
+		writeServiceError(c, err, "failed to update profile")
 		return
 	}
 
@@ -182,21 +174,13 @@ func (h *AdminHandler) UpdateProfile(c *gin.Context) {
 func (h *AdminHandler) GetPDPA(c *gin.Context) {
 	userID := getUserIDFromContext(c)
 	if userID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "UNAUTHORIZED", "message": "authentication required"},
-			"message": "authentication required",
-		})
+		writeUserError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
 		return
 	}
 
 	status, err := h.adminService.GetPDPA(c.Request.Context(), userID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "INTERNAL_SERVER_ERROR", "message": err.Error()},
-			"message": err.Error(),
-		})
+		writeServiceError(c, err, "failed to load PDPA status")
 		return
 	}
 
@@ -209,31 +193,19 @@ func (h *AdminHandler) GetPDPA(c *gin.Context) {
 func (h *AdminHandler) RecordPDPA(c *gin.Context) {
 	userID := getUserIDFromContext(c)
 	if userID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "UNAUTHORIZED", "message": "authentication required"},
-			"message": "authentication required",
-		})
+		writeUserError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
 		return
 	}
 
 	var req UpdatePDPARequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "BAD_REQUEST", "message": "invalid request body: " + err.Error()},
-			"message": "invalid request body: " + err.Error(),
-		})
+		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "invalid request body")
 		return
 	}
 
 	status, err := h.adminService.RecordPDPA(c.Request.Context(), userID, req)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "BAD_REQUEST", "message": err.Error()},
-			"message": err.Error(),
-		})
+		writeServiceError(c, err, "failed to update PDPA consent")
 		return
 	}
 
@@ -268,72 +240,42 @@ func buildUserPayload(user *User) gin.H {
 func (h *AdminHandler) ChangePassword(c *gin.Context) {
 	userID := getUserIDFromContext(c)
 	if userID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "UNAUTHORIZED", "message": "authentication required"},
-			"message": "authentication required",
-		})
+		writeUserError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
 		return
 	}
 
-	c.JSON(http.StatusGone, gin.H{"success": false, "error": gin.H{
-		"code": "FIREBASE_AUTH_REQUIRED", "message": ErrFirebaseCredentialsManaged.Error(),
-	}, "message": ErrFirebaseCredentialsManaged.Error()})
+	writeUserError(c, http.StatusGone, "FIREBASE_AUTH_REQUIRED", ErrFirebaseCredentialsManaged.Error())
 }
 
 func (h *AdminHandler) UploadAvatar(c *gin.Context) {
 	userID := getUserIDFromContext(c)
 	if userID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "UNAUTHORIZED", "message": "authentication required"},
-			"message": "authentication required",
-		})
+		writeUserError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
 		return
 	}
 
 	file, err := c.FormFile("avatar")
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "BAD_REQUEST", "message": "avatar file is required"},
-			"message": "avatar file is required",
-		})
+		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "avatar file is required")
 		return
 	}
 
 	// Validate size (max 5MB)
 	if file.Size > 5*1024*1024 {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "BAD_REQUEST", "message": "file size exceeds 5MB limit"},
-			"message": "file size exceeds 5MB limit",
-		})
+		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "file size exceeds 5MB limit")
 		return
 	}
 
 	// Validate extension
 	ext := strings.ToLower(filepath.Ext(file.Filename))
 	if ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" && ext != ".gif" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "BAD_REQUEST", "message": "invalid image format. Allowed: jpg, jpeg, png, webp, gif"},
-			"message": "invalid image format. Allowed: jpg, jpeg, png, webp, gif",
-		})
+		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "invalid image format. Allowed: jpg, jpeg, png, webp, gif")
 		return
 	}
 
-	uploadRoot := os.Getenv("UPLOAD_DIR")
-	if uploadRoot == "" {
-		uploadRoot = "uploads"
-	}
-	uploadDir := filepath.Join(uploadRoot, "avatars")
+	uploadDir := filepath.Join(h.uploadDir, "avatars")
 	if err := os.MkdirAll(uploadDir, 0755); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "INTERNAL_SERVER_ERROR", "message": "failed to create upload directory"},
-			"message": "failed to create upload directory",
-		})
+		writeUserError(c, http.StatusInternalServerError, "INTERNAL_SERVER_ERROR", "failed to create upload directory")
 		return
 	}
 
@@ -341,18 +283,17 @@ func (h *AdminHandler) UploadAvatar(c *gin.Context) {
 	dst := filepath.Join(uploadDir, filename)
 
 	if err := c.SaveUploadedFile(file, dst); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"success": false,
-			"error":   gin.H{"code": "INTERNAL_SERVER_ERROR", "message": "failed to save avatar: " + err.Error()},
-			"message": "failed to save avatar: " + err.Error(),
-		})
+		writeUserError(c, http.StatusInternalServerError, "INTERNAL_SERVER_ERROR", "failed to save avatar")
 		return
 	}
 
 	avatarURL := fmt.Sprintf("/uploads/avatars/%s", filename)
 
 	// Update user's avatar_url in database
-	_, _ = h.adminService.UpdateProfile(userID, UpdateProfileRequest{AvatarURL: avatarURL})
+	if _, err := h.adminService.UpdateProfile(c.Request.Context(), userID, UpdateProfileRequest{AvatarURL: avatarURL}); err != nil {
+		writeServiceError(c, err, "failed to update avatar")
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"success":    true,

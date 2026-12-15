@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Repository interface {
@@ -120,12 +121,12 @@ func (r *GormRepository) FindByID(ctx context.Context, id string) (*Professor, e
 }
 
 func (r *GormRepository) Create(ctx context.Context, p *Professor) error {
-	return r.db.WithContext(ctx).Create(p).Error
+	return r.db.WithContext(ctx).Omit(clause.Associations).Create(p).Error
 }
 
 func (r *GormRepository) Update(ctx context.Context, p *Professor) error {
 	p.UpdatedAt = time.Now().UTC()
-	return r.db.WithContext(ctx).Save(p).Error
+	return r.db.WithContext(ctx).Omit(clause.Associations).Save(p).Error
 }
 
 func (r *GormRepository) SoftDelete(ctx context.Context, id string) error {

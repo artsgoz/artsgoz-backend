@@ -200,7 +200,7 @@ func TestAdminService_UpdateProfile(t *testing.T) {
 	adminSvc := user.NewAdminService(repo)
 
 	// 1. Valid update username and avatar
-	updated, err := adminSvc.UpdateProfile("u1", user.UpdateProfileRequest{
+	updated, err := adminSvc.UpdateProfile(context.Background(), "u1", user.UpdateProfileRequest{
 		Username:  "newname",
 		AvatarURL: "http://example.com/new.png",
 	})
@@ -215,13 +215,13 @@ func TestAdminService_UpdateProfile(t *testing.T) {
 	}
 
 	// 2. Empty request error
-	_, err = adminSvc.UpdateProfile("u1", user.UpdateProfileRequest{})
+	_, err = adminSvc.UpdateProfile(context.Background(), "u1", user.UpdateProfileRequest{})
 	if err == nil {
 		t.Fatal("expected error when all fields are empty, got nil")
 	}
 
 	// 3. Invalid email error
-	_, err = adminSvc.UpdateProfile("u1", user.UpdateProfileRequest{
+	_, err = adminSvc.UpdateProfile(context.Background(), "u1", user.UpdateProfileRequest{
 		Email: "not-an-email",
 	})
 	if err == nil {
@@ -246,7 +246,7 @@ func TestAdminService_EmailManagedByFirebase(t *testing.T) {
 	repo := newMockUserRepository()
 	repo.users["u1"] = &user.User{ID: "u1", Email: "old@example.com"}
 	svc := user.NewAdminService(repo)
-	_, err := svc.UpdateProfile("u1", user.UpdateProfileRequest{Email: "new@example.com"})
+	_, err := svc.UpdateProfile(context.Background(), "u1", user.UpdateProfileRequest{Email: "new@example.com"})
 	if !errors.Is(err, user.ErrFirebaseCredentialsManaged) {
 		t.Fatalf("error = %v", err)
 	}
@@ -256,7 +256,7 @@ func TestAdminService_UnchangedEmailAllowsProfileUpdate(t *testing.T) {
 	repo := newMockUserRepository()
 	repo.users["u1"] = &user.User{ID: "u1", Email: "person@example.com", Username: "old"}
 	svc := user.NewAdminService(repo)
-	profile, err := svc.UpdateProfile("u1", user.UpdateProfileRequest{Email: "person@example.com", Username: "new"})
+	profile, err := svc.UpdateProfile(context.Background(), "u1", user.UpdateProfileRequest{Email: "person@example.com", Username: "new"})
 	if err != nil || profile.Username != "new" || profile.Email != "person@example.com" {
 		t.Fatalf("profile=%#v, error=%v", profile, err)
 	}
@@ -280,9 +280,10 @@ func TestAdminService_PDPAAndStudentProfile(t *testing.T) {
 		t.Fatalf("GetPDPA got=%#v err=%v", got, err)
 	}
 
+	fullName := "สมใจ อักษรฯ"
 	sid := "6640000022"
-	updated, err := svc.UpdateProfile("u1", user.UpdateProfileRequest{
-		FullName:  "สมใจ อักษรฯ",
+	updated, err := svc.UpdateProfile(context.Background(), "u1", user.UpdateProfileRequest{
+		FullName:  &fullName,
 		StudentID: &sid,
 	})
 	if err != nil {
@@ -290,5 +291,14 @@ func TestAdminService_PDPAAndStudentProfile(t *testing.T) {
 	}
 	if updated.FullName != "สมใจ อักษรฯ" || updated.StudentID == nil || *updated.StudentID != sid {
 		t.Fatalf("unexpected updated user: %#v", updated)
+	}
+
+	// Clearing full_name with empty string works
+	empty := ""
+	cleared, err := svc.UpdateProfile(context.Background(), "u1", user.UpdateProfileRequest{
+		FullName: &empty,
+	})
+	if err != nil || cleared.FullName != "" {
+		t.Fatalf("expected cleared FullName, got %#v err=%v", cleared, err)
 	}
 }

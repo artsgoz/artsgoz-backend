@@ -14,8 +14,12 @@ func Register(router *gin.RouterGroup, db *gorm.DB, requireAuth gin.HandlerFunc)
 	RegisterAdminRoutes(router, handler, requireAuth, db)
 }
 
-func RegisterAdminRoutes(router *gin.RouterGroup, adminHandler *AdminHandler, requireAuth gin.HandlerFunc, db *gorm.DB) {
-	// Admin backoffice group for club members (role restriction removed: backoffice is for all club members)
+func RegisterRoutes(router *gin.RouterGroup, adminHandler *AdminHandler, requireAuth gin.HandlerFunc) {
+	RegisterAdminRoutes(router, adminHandler, requireAuth, nil)
+}
+
+func RegisterAdminRoutes(router *gin.RouterGroup, adminHandler *AdminHandler, requireAuth gin.HandlerFunc, _ *gorm.DB) {
+	// Admin backoffice group
 	adminGroup := router.Group("/admin", requireAuth)
 	adminGroup.GET("/dashboard", func(c *gin.Context) {
 		role, _ := c.Get("role")
@@ -43,7 +47,7 @@ func RegisterAdminRoutes(router *gin.RouterGroup, adminHandler *AdminHandler, re
 		userGroup.POST("/pdpa", adminHandler.RecordPDPA)
 	}
 
-	// Direct user profile aliases
+	// Direct user profile aliases (GET /me is registered by auth.Register)
 	router.PUT("/me", requireAuth, adminHandler.UpdateProfile)
 	router.PUT("/me/password", requireAuth, adminHandler.ChangePassword)
 	router.POST("/me/avatar", requireAuth, adminHandler.UploadAvatar)

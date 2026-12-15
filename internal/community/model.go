@@ -48,7 +48,7 @@ type UpsertFAQInput struct {
 	Question  string   `json:"question"`
 	Answer    string   `json:"answer"`
 	Tags      []string `json:"tags"`
-	SortOrder int      `json:"sortOrder"`
+	SortOrder *int     `json:"sortOrder"`
 	IsActive  *bool    `json:"isActive"`
 }
 
@@ -61,6 +61,22 @@ type SubmitContactInput struct {
 }
 
 type UpdateContactInput struct {
-	Status string `json:"status"`
-	Reply  string `json:"reply"`
+	Status string  `json:"status"`
+	Reply  *string `json:"reply"`
+}
+
+type ContactListFilter struct {
+	Status   string
+	Category string
+	Query    string
+	Page     int
+	Limit    int
+}
+
+type ContactListResult struct {
+	Items      []Contact `json:"items"`
+	Page       int       `json:"page"`
+	Limit      int       `json:"limit"`
+	Total      int64     `json:"total"`
+	TotalPages int       `json:"total_pages"`
 }

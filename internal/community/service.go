@@ -3,9 +3,12 @@ package community
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"net/mail"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -58,11 +61,12 @@ func (s *Service) CreateFAQ(ctx context.Context, input UpsertFAQInput) (*FAQ, er
 	question := strings.TrimSpace(input.Question)
 	answer := strings.TrimSpace(input.Answer)
 	if question == "" || answer == "" {
-		return nil, errors.New("question and answer are required")
+		return nil, fmt.Errorf("%w: question and answer are required", ErrValidation)
 	}
-	tags := input.Tags
-	if tags == nil {
-		tags = []string{}
+	tags := cleanTags(input.Tags)
+	sortOrder := 0
+	if input.SortOrder != nil {
+		sortOrder = *input.SortOrder
 	}
 	isActive := true
 	if input.IsActive != nil {
@@ -74,7 +78,7 @@ func (s *Service) CreateFAQ(ctx context.Context, input UpsertFAQInput) (*FAQ, er
 		Question:  question,
 		Answer:    answer,
 		Tags:      tags,
-		SortOrder: input.SortOrder,
+		SortOrder: sortOrder,
 		IsActive:  isActive,
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -87,12 +91,12 @@ func (s *Service) CreateFAQ(ctx context.Context, input UpsertFAQInput) (*FAQ, er
 
 func (s *Service) UpdateFAQ(ctx context.Context, id string, input UpsertFAQInput) (*FAQ, error) {
 	if _, err := uuid.Parse(id); err != nil {
-		return nil, ErrValidation
+		return nil, fmt.Errorf("%w: invalid ID", ErrValidation)
 	}
 	question := strings.TrimSpace(input.Question)
 	answer := strings.TrimSpace(input.Answer)
 	if question == "" || answer == "" {
-		return nil, errors.New("question and answer are required")
+		return nil, fmt.Errorf("%w: question and answer are required", ErrValidation)
 	}
 	existing, err := s.repo.FindFAQByID(ctx, id)
 	if err != nil {
@@ -104,9 +108,11 @@ func (s *Service) UpdateFAQ(ctx context.Context, id string, input UpsertFAQInput
 	existing.Question = question
 	existing.Answer = answer
 	if input.Tags != nil {
-		existing.Tags = input.Tags
+		existing.Tags = cleanTags(input.Tags)
 	}
-	existing.SortOrder = input.SortOrder
+	if input.SortOrder != nil {
+		existing.SortOrder = *input.SortOrder
+	}
 	if input.IsActive != nil {
 		existing.IsActive = *input.IsActive
 	}
@@ -118,23 +124,38 @@ func (s *Service) UpdateFAQ(ctx context.Context, id string, input UpsertFAQInput
 
 func (s *Service) DeleteFAQ(ctx context.Context, id string) error {
 	if _, err := uuid.Parse(id); err != nil {
-		return ErrValidation
+		return fmt.Errorf("%w: invalid ID", ErrValidation)
 	}
 	return s.repo.DeleteFAQ(ctx, id)
 }
 
 func (s *Service) SubmitContact(ctx context.Context, input SubmitContactInput) (*Contact, error) {
 	name := strings.TrimSpace(input.Name)
-	email := strings.TrimSpace(input.Email)
+	email := strings.ToLower(strings.TrimSpace(input.Email))
 	category := strings.TrimSpace(input.Category)
 	message := strings.TrimSpace(input.Message)
 	studentID := strings.TrimSpace(input.StudentID)
 
 	if name == "" || email == "" || category == "" || message == "" {
-		return nil, errors.New("name, email, category, and message are required")
+		return nil, fmt.Errorf("%w: name, email, category, and message are required", ErrValidation)
 	}
-	if _, err := mail.ParseAddress(email); err != nil {
-		return nil, errors.New("invalid email address")
+	if utf8.RuneCountInString(name) > 255 {
+		return nil, fmt.Errorf("%w: name must be at most 255 characters", ErrValidation)
+	}
+	if utf8.RuneCountInString(studentID) > 30 {
+		return nil, fmt.Errorf("%w: studentId must be at most 30 characters", ErrValidation)
+	}
+	if utf8.RuneCountInString(email) > 255 {
+		return nil, fmt.Errorf("%w: email must be at most 255 characters", ErrValidation)
+	}
+	if addr, err := mail.ParseAddress(email); err != nil || addr.Address != email {
+		return nil, fmt.Errorf("%w: invalid email address", ErrValidation)
+	}
+	if utf8.RuneCountInString(category) > 100 {
+		return nil, fmt.Errorf("%w: category must be at most 100 characters", ErrValidation)
+	}
+	if utf8.RuneCountInString(message) > 2000 {
+		return nil, fmt.Errorf("%w: message must be at most 2000 characters", ErrValidation)
 	}
 
 	now := time.Now().UTC()
@@ -156,20 +177,48 @@ func (s *Service) SubmitContact(ctx context.Context, input SubmitContactInput) (
 	return item, nil
 }
 
-func (s *Service) ListContacts(ctx context.Context, status string, q string) ([]Contact, error) {
-	items, err := s.repo.ListContacts(ctx, status, q)
+func (s *Service) ListContacts(ctx context.Context, filter ContactListFilter) (*ContactListResult, error) {
+	if filter.Page < 1 {
+		filter.Page = 1
+	}
+	if filter.Limit < 1 {
+		filter.Limit = 20
+	}
+	if filter.Limit > 100 {
+		filter.Limit = 100
+	}
+	if st := strings.ToLower(strings.TrimSpace(filter.Status)); st != "" {
+		if !validContactStatuses[st] {
+			return nil, fmt.Errorf("%w: invalid status; allowed: pending, replied, resolved, closed", ErrValidation)
+		}
+		filter.Status = st
+	}
+
+	items, total, err := s.repo.ListContacts(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
 	if items == nil {
-		return []Contact{}, nil
+		items = []Contact{}
 	}
-	return items, nil
+
+	totalPages := int(math.Ceil(float64(total) / float64(filter.Limit)))
+	if totalPages < 1 {
+		totalPages = 1
+	}
+
+	return &ContactListResult{
+		Items:      items,
+		Page:       filter.Page,
+		Limit:      filter.Limit,
+		Total:      total,
+		TotalPages: totalPages,
+	}, nil
 }
 
 func (s *Service) GetContact(ctx context.Context, id string) (*Contact, error) {
 	if _, err := uuid.Parse(id); err != nil {
-		return nil, ErrValidation
+		return nil, fmt.Errorf("%w: invalid ID", ErrValidation)
 	}
 	item, err := s.repo.FindContactByID(ctx, id)
 	if err != nil {
@@ -183,18 +232,39 @@ func (s *Service) GetContact(ctx context.Context, id string) (*Contact, error) {
 
 func (s *Service) UpdateContact(ctx context.Context, id string, input UpdateContactInput) error {
 	if _, err := uuid.Parse(id); err != nil {
-		return ErrValidation
+		return fmt.Errorf("%w: invalid ID", ErrValidation)
 	}
 	status := strings.ToLower(strings.TrimSpace(input.Status))
 	if !validContactStatuses[status] {
-		return errors.New("invalid status; allowed: pending, replied, resolved, closed")
+		return fmt.Errorf("%w: invalid status; allowed: pending, replied, resolved, closed", ErrValidation)
 	}
-	return s.repo.UpdateContact(ctx, id, status, strings.TrimSpace(input.Reply))
+	var reply *string
+	if input.Reply != nil {
+		trimmed := strings.TrimSpace(*input.Reply)
+		if utf8.RuneCountInString(trimmed) > 4000 {
+			return fmt.Errorf("%w: reply must be at most 4000 characters", ErrValidation)
+		}
+		reply = &trimmed
+	}
+	return s.repo.UpdateContact(ctx, id, status, reply)
 }
 
 func (s *Service) DeleteContact(ctx context.Context, id string) error {
 	if _, err := uuid.Parse(id); err != nil {
-		return ErrValidation
+		return fmt.Errorf("%w: invalid ID", ErrValidation)
 	}
 	return s.repo.DeleteContact(ctx, id)
+}
+
+func cleanTags(tags []string) []string {
+	if len(tags) == 0 {
+		return []string{}
+	}
+	out := make([]string, 0, len(tags))
+	for _, t := range tags {
+		if trimmed := strings.TrimSpace(t); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }

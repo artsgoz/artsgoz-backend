@@ -101,8 +101,10 @@ func Run() error {
 
 // RegisterRoutes is shared by both entrypoints and can be checked without starting a database.
 func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.FirebaseClient, cfg config.Config) {
-	authService := auth.NewService(user.NewGormRepository(db), firebaseClient)
+	userRepo := user.NewGormRepository(db)
+	authService := auth.NewService(userRepo, firebaseClient)
 	requireAuth := auth.Middleware(authService)
+	userHandler := user.NewAdminHandler(user.NewAdminService(userRepo), cfg.UploadDir)
 	activityService := activity.NewService(activity.NewGormRepository(db))
 	activityHandler := activity.NewHandler(activityService)
 	commentRepository := comment.NewGormRepository(db)
@@ -110,6 +112,7 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 	dashboardHandler := dashboard.NewHandler(dashboard.NewService(dashboard.NewGormRepository(db), commentRepository, activityService))
 	articleHandler := article.NewHandler(article.NewService(article.NewGormRepository(db)))
 	professorHandler := professor.NewHandler(professor.NewService(professor.NewGormRepository(db)))
+	communityHandler := community.NewHandler(community.NewService(community.NewGormRepository(db)), db)
 	adminRoles := server.RequireRoles(server.RoleEditor, server.RoleStaff, server.RoleSuperAdmin, server.RoleAdmin)
 	var storage media.StorageProvider = media.NewLocalStorageProvider(cfg.UploadDir, cfg.UploadBaseURL)
 	if cfg.StorageBucket != "" {
@@ -119,7 +122,7 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 	for _, prefix := range []string{"/api", "/api/v1"} {
 		api := engine.Group(prefix)
 		auth.Register(api, authService)
-		user.Register(api, db, requireAuth)
+		user.RegisterRoutes(api, userHandler, requireAuth)
 		article.RegisterRoutes(api, articleHandler, requireAuth, server.RequireRoles(server.RoleWriter, server.RoleStaff, server.RoleEditor, server.RoleSuperAdmin, server.RoleAdmin))
 		media.RegisterRoutes(api.Group("", requireAuth), mediaHandler)
 		activity.RegisterRoutes(api.Group("", requireAuth), activityHandler)
@@ -127,7 +130,7 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 		dashboard.RegisterRoutes(api, dashboardHandler, false)
 		admin := api.Group("/admin", requireAuth, adminRoles)
 		dashboard.RegisterAdminRoutes(admin, dashboardHandler)
-		community.Register(api, db, requireAuth)
+		community.RegisterRoutes(api, communityHandler, requireAuth, requireAuth, adminRoles)
 		professor.RegisterRoutes(api, professorHandler, requireAuth, adminRoles)
 	}
 }

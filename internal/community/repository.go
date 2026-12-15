@@ -17,9 +17,9 @@ type Repository interface {
 	DeleteFAQ(ctx context.Context, id string) error
 
 	CreateContact(ctx context.Context, contact *Contact) error
-	ListContacts(ctx context.Context, status string, query string) ([]Contact, error)
+	ListContacts(ctx context.Context, filter ContactListFilter) ([]Contact, int64, error)
 	FindContactByID(ctx context.Context, id string) (*Contact, error)
-	UpdateContact(ctx context.Context, id string, status string, reply string) error
+	UpdateContact(ctx context.Context, id string, status string, reply *string) error
 	DeleteContact(ctx context.Context, id string) error
 }
 
@@ -85,20 +85,30 @@ func (r *GormRepository) CreateContact(ctx context.Context, contact *Contact) er
 	return r.db.WithContext(ctx).Create(contact).Error
 }
 
-func (r *GormRepository) ListContacts(ctx context.Context, status string, q string) ([]Contact, error) {
-	items := []Contact{}
-	tx := r.db.WithContext(ctx).Order("created_at DESC")
-	if status = strings.TrimSpace(status); status != "" {
+func (r *GormRepository) ListContacts(ctx context.Context, filter ContactListFilter) ([]Contact, int64, error) {
+	tx := r.db.WithContext(ctx).Model(&Contact{})
+	if status := strings.TrimSpace(filter.Status); status != "" {
 		tx = tx.Where("status = ?", status)
 	}
-	if q = strings.TrimSpace(q); q != "" {
+	if category := strings.TrimSpace(filter.Category); category != "" {
+		tx = tx.Where("category = ?", category)
+	}
+	if q := strings.TrimSpace(filter.Query); q != "" {
 		pattern := "%" + q + "%"
 		tx = tx.Where("name ILIKE ? OR email ILIKE ? OR message ILIKE ? OR student_id ILIKE ?", pattern, pattern, pattern, pattern)
 	}
-	if err := tx.Find(&items).Error; err != nil {
-		return nil, err
+
+	var total int64
+	if err := tx.Count(&total).Error; err != nil {
+		return nil, 0, err
 	}
-	return items, nil
+
+	items := []Contact{}
+	offset := (filter.Page - 1) * filter.Limit
+	if err := tx.Order("created_at DESC").Offset(offset).Limit(filter.Limit).Find(&items).Error; err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
 }
 
 func (r *GormRepository) FindContactByID(ctx context.Context, id string) (*Contact, error) {
@@ -113,12 +123,15 @@ func (r *GormRepository) FindContactByID(ctx context.Context, id string) (*Conta
 	return &item, nil
 }
 
-func (r *GormRepository) UpdateContact(ctx context.Context, id string, status string, reply string) error {
-	res := r.db.WithContext(ctx).Model(&Contact{}).Where("id = ?", id).Updates(map[string]any{
+func (r *GormRepository) UpdateContact(ctx context.Context, id string, status string, reply *string) error {
+	updates := map[string]any{
 		"status":     status,
-		"reply":      reply,
 		"updated_at": time.Now().UTC(),
-	})
+	}
+	if reply != nil {
+		updates["reply"] = *reply
+	}
+	res := r.db.WithContext(ctx).Model(&Contact{}).Where("id = ?", id).Updates(updates)
 	if res.Error != nil {
 		return res.Error
 	}

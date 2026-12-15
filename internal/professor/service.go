@@ -3,10 +3,12 @@ package professor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"net/mail"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -77,6 +79,12 @@ func (s *Service) List(ctx context.Context, filter ListFilter) (*ListResult, err
 	if filter.Limit > 100 {
 		filter.Limit = 100
 	}
+	if deptID := strings.TrimSpace(filter.DepartmentID); deptID != "" {
+		if _, err := uuid.Parse(deptID); err != nil {
+			return nil, fmt.Errorf("%w: invalid department_id", ErrValidation)
+		}
+		filter.DepartmentID = deptID
+	}
 
 	items, total, err := s.repo.ListProfessors(ctx, filter)
 	if err != nil {
@@ -103,14 +111,22 @@ func (s *Service) List(ctx context.Context, filter ListFilter) (*ListResult, err
 }
 
 func (s *Service) GetByID(ctx context.Context, id string) (*ProfessorResponse, error) {
+	return s.getByID(ctx, id, true)
+}
+
+func (s *Service) GetPublicByID(ctx context.Context, id string) (*ProfessorResponse, error) {
+	return s.getByID(ctx, id, false)
+}
+
+func (s *Service) getByID(ctx context.Context, id string, includeInactive bool) (*ProfessorResponse, error) {
 	if _, err := uuid.Parse(id); err != nil {
-		return nil, ErrValidation
+		return nil, fmt.Errorf("%w: invalid professor ID", ErrValidation)
 	}
 	p, err := s.repo.FindByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if p == nil {
+	if p == nil || (!includeInactive && !p.IsActive) {
 		return nil, ErrNotFound
 	}
 	res := p.ToResponse()
@@ -148,9 +164,9 @@ func (s *Service) Create(ctx context.Context, input UpsertInput) (*ProfessorResp
 		Department:     dept,
 		Status:         status,
 		Location:       input.Location,
-		Achievements:   nonNilSlice(input.Achievements),
-		Qualifications: nonNilSlice(input.Qualifications),
-		Courses:        nonNilSlice(input.Courses),
+		Achievements:   cleanSlice(input.Achievements),
+		Qualifications: cleanSlice(input.Qualifications),
+		Courses:        cleanSlice(input.Courses),
 		IsActive:       isActive,
 		CreatedAt:      now,
 		UpdatedAt:      now,
@@ -164,7 +180,7 @@ func (s *Service) Create(ctx context.Context, input UpsertInput) (*ProfessorResp
 
 func (s *Service) Update(ctx context.Context, id string, input UpsertInput) (*ProfessorResponse, error) {
 	if _, err := uuid.Parse(id); err != nil {
-		return nil, ErrValidation
+		return nil, fmt.Errorf("%w: invalid professor ID", ErrValidation)
 	}
 	if err := validateInput(&input); err != nil {
 		return nil, err
@@ -193,9 +209,15 @@ func (s *Service) Update(ctx context.Context, id string, input UpsertInput) (*Pr
 		existing.Status = input.Status
 	}
 	existing.Location = input.Location
-	existing.Achievements = nonNilSlice(input.Achievements)
-	existing.Qualifications = nonNilSlice(input.Qualifications)
-	existing.Courses = nonNilSlice(input.Courses)
+	if input.Achievements != nil {
+		existing.Achievements = cleanSlice(input.Achievements)
+	}
+	if input.Qualifications != nil {
+		existing.Qualifications = cleanSlice(input.Qualifications)
+	}
+	if input.Courses != nil {
+		existing.Courses = cleanSlice(input.Courses)
+	}
 	if input.IsActive != nil {
 		existing.IsActive = *input.IsActive
 	}
@@ -209,7 +231,7 @@ func (s *Service) Update(ctx context.Context, id string, input UpsertInput) (*Pr
 
 func (s *Service) Delete(ctx context.Context, id string) error {
 	if _, err := uuid.Parse(id); err != nil {
-		return ErrValidation
+		return fmt.Errorf("%w: invalid professor ID", ErrValidation)
 	}
 	return s.repo.SoftDelete(ctx, id)
 }
@@ -217,28 +239,49 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 func validateInput(input *UpsertInput) error {
 	input.Name = strings.TrimSpace(input.Name)
 	input.Abbreviation = strings.TrimSpace(input.Abbreviation)
-	input.Email = strings.TrimSpace(input.Email)
+	input.Email = strings.ToLower(strings.TrimSpace(input.Email))
 	input.DepartmentID = strings.TrimSpace(input.DepartmentID)
 	input.Status = strings.TrimSpace(input.Status)
 	input.Location = strings.TrimSpace(input.Location)
 
 	if input.Name == "" || input.DepartmentID == "" {
-		return errors.New("name and department_id are required")
+		return fmt.Errorf("%w: name and department_id are required", ErrValidation)
+	}
+	if utf8.RuneCountInString(input.Name) > 255 {
+		return fmt.Errorf("%w: name must be at most 255 characters", ErrValidation)
+	}
+	if utf8.RuneCountInString(input.Abbreviation) > 50 {
+		return fmt.Errorf("%w: abbreviation must be at most 50 characters", ErrValidation)
+	}
+	if utf8.RuneCountInString(input.Status) > 100 {
+		return fmt.Errorf("%w: status must be at most 100 characters", ErrValidation)
+	}
+	if utf8.RuneCountInString(input.Location) > 255 {
+		return fmt.Errorf("%w: location must be at most 255 characters", ErrValidation)
 	}
 	if _, err := uuid.Parse(input.DepartmentID); err != nil {
-		return errors.New("invalid department_id")
+		return fmt.Errorf("%w: invalid department_id", ErrValidation)
 	}
 	if input.Email != "" {
-		if _, err := mail.ParseAddress(input.Email); err != nil {
-			return errors.New("invalid email format")
+		if utf8.RuneCountInString(input.Email) > 255 {
+			return fmt.Errorf("%w: email must be at most 255 characters", ErrValidation)
+		}
+		if addr, err := mail.ParseAddress(input.Email); err != nil || addr.Address != input.Email {
+			return fmt.Errorf("%w: invalid email format", ErrValidation)
 		}
 	}
 	return nil
 }
 
-func nonNilSlice(values []string) []string {
-	if values == nil {
+func cleanSlice(values []string) []string {
+	if len(values) == 0 {
 		return []string{}
 	}
-	return values
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
