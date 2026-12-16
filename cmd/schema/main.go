@@ -26,6 +26,7 @@ import (
 	"github.com/artsgoz/artsgoz-backend/internal/platform/postgres"
 	"github.com/artsgoz/artsgoz-backend/internal/professor"
 	"github.com/artsgoz/artsgoz-backend/internal/user"
+	"github.com/artsgoz/artsgoz-backend/internal/yellowcard"
 )
 
 func main() {
@@ -68,6 +69,7 @@ func run() error {
 		&internship.Internship{}, &internship.InternshipBookmark{}, &internship.Review{},
 		&document.Document{}, &document.DocumentBookmark{}, &club.Club{}, &audit.AuditLog{},
 		&cms.Banner{}, &cms.CalendarEventRecord{}, &cms.SiteConfig{},
+		&yellowcard.YellowCardRequest{}, &yellowcard.YellowCardLog{},
 		&comment.Comment{}, &activity.ActivityLog{}, &dashboard.TrafficRecord{},
 	); err != nil {
 		return fmt.Errorf("synchronize schema: %w", err)

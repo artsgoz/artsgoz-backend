@@ -13,6 +13,7 @@ type Role string
 const (
 	RoleMember     Role = "member"
 	RoleStudent    Role = "student"
+	RoleAdvisor    Role = "advisor"
 	RoleWriter     Role = "writer"
 	RoleStaff      Role = "staff"
 	RoleEditor     Role = "editor"

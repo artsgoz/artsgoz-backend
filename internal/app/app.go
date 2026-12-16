@@ -30,6 +30,7 @@ import (
 	"github.com/artsgoz/artsgoz-backend/internal/professor"
 	"github.com/artsgoz/artsgoz-backend/internal/server"
 	"github.com/artsgoz/artsgoz-backend/internal/user"
+	"github.com/artsgoz/artsgoz-backend/internal/yellowcard"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -119,17 +120,20 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 	dashboardHandler := dashboard.NewHandler(dashboard.NewService(dashboard.NewGormRepository(db), commentRepository, activityService))
 	articleHandler := article.NewHandler(article.NewService(article.NewGormRepository(db)))
 	professorHandler := professor.NewHandler(professor.NewService(professor.NewGormRepository(db)))
-	academicHandler := academic.NewHandler(academic.NewService(academic.NewGormRepository(db)))
+	academicService := academic.NewService(academic.NewGormRepository(db))
+	academicHandler := academic.NewHandler(academicService)
 	auditService := audit.NewService(audit.NewGormRepository(db))
 	auditHandler := audit.NewHandler(auditService)
 	documentHandler := document.NewHandler(document.NewService(document.NewGormRepository(db)), auditService)
 	clubHandler := club.NewHandler(club.NewService(club.NewGormRepository(db)), auditService)
 	cmsHandler := cms.NewHandler(cms.NewService(cms.NewGormRepository(db)), auditService)
 	internshipHandler := internship.NewHandler(internship.NewService(internship.NewGormRepository(db)), auditService)
+	yellowCardHandler := yellowcard.NewHandler(yellowcard.NewService(yellowcard.NewGormRepository(db), academicService), auditService)
 	communityHandler := community.NewHandler(community.NewService(community.NewGormRepository(db)), db)
 	contactRateLimit := server.RateLimit(5, 10*time.Minute)
 	reviewRateLimit := server.RateLimit(5, 10*time.Minute)
 	adminRoles := server.RequireRoles(server.RoleEditor, server.RoleStaff, server.RoleSuperAdmin, server.RoleAdmin)
+	advisorRoles := server.RequireRoles(server.RoleAdvisor, server.RoleSuperAdmin, server.RoleAdmin)
 	var storage media.StorageProvider = media.NewLocalStorageProvider(cfg.UploadDir, cfg.UploadBaseURL)
 	if cfg.StorageBucket != "" {
 		storage = media.NewCloudStorageProvider(cfg.StorageBucket, "", storage)
@@ -168,6 +172,10 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 		})
 		cms.RegisterRoutes(api, cmsHandler, requireAuth, cms.RouteOptions{
 			AdminMiddlewares: []gin.HandlerFunc{requireAuth, adminRoles},
+		})
+		yellowcard.RegisterRoutes(api, yellowCardHandler, requireAuth, yellowcard.RouteOptions{
+			AdminMiddlewares:   []gin.HandlerFunc{requireAuth, adminRoles},
+			AdvisorMiddlewares: []gin.HandlerFunc{requireAuth, advisorRoles},
 		})
 	}
 }

@@ -41,6 +41,9 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 			{"GET", "/banners"}, {"GET", "/admin/banners"}, {"POST", "/admin/banners"}, {"PUT", "/admin/banners/:id"}, {"DELETE", "/admin/banners/:id"},
 			{"GET", "/events"}, {"GET", "/admin/events"}, {"POST", "/admin/events"}, {"PUT", "/admin/events/:id"}, {"DELETE", "/admin/events/:id"}, {"POST", "/admin/events/sync-google"},
 			{"GET", "/about"}, {"GET", "/admin/about"}, {"PUT", "/admin/about"},
+			{"GET", "/yellow-cards/prefill"}, {"GET", "/yellow-cards/me"}, {"GET", "/yellow-cards/:id"}, {"POST", "/yellow-cards"}, {"PUT", "/yellow-cards/:id"}, {"POST", "/yellow-cards/:id/submit"},
+			{"GET", "/admin/yellow-cards"}, {"GET", "/admin/yellow-cards/logs"}, {"GET", "/admin/yellow-cards/:id"}, {"PUT", "/admin/yellow-cards/:id/approve"}, {"PUT", "/admin/yellow-cards/:id/reject"}, {"PATCH", "/admin/yellow-cards/:id/rejection"},
+			{"GET", "/advisor/yellow-cards"}, {"PUT", "/advisor/yellow-cards/:id/approve"}, {"POST", "/advisor/yellow-cards/approve-batch"},
 			{"GET", "/admin/comments"}, {"PATCH", "/admin/comments/:id"}, {"GET", "/admin/tags"},
 			{"POST", "/admin/media/upload"}, {"GET", "/admin/dashboard/stats"}, {"GET", "/admin/users"},
 		} {
@@ -52,8 +55,8 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 			"/admin/users", "/admin/articles", "/admin/contacts", "/admin/faqs",
 			"/admin/professors", "/admin/internships", "/admin/reviews", "/admin/dashboard/stats",
 			"/admin/documents", "/admin/clubs", "/admin/audit-logs", "/admin/goz-overview",
-			"/admin/banners", "/admin/events", "/admin/about",
-			"/user/pdpa", "/credit-tracking/profile", "/credit-tracking/subjects", "/internships/bookmarks", "/documents/bookmarks",
+			"/admin/banners", "/admin/events", "/admin/about", "/admin/yellow-cards", "/admin/yellow-cards/logs", "/advisor/yellow-cards",
+			"/user/pdpa", "/credit-tracking/profile", "/credit-tracking/subjects", "/internships/bookmarks", "/documents/bookmarks", "/yellow-cards/me", "/yellow-cards/prefill",
 		} {
 			request := httptest.NewRequest(http.MethodGet, prefix+path, nil)
 			request.Header.Set("X-User-Role", "editor")

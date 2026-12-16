@@ -22,6 +22,7 @@ const DefaultPDPAVersion = "1.0"
 var allowedRoles = map[string]bool{
 	"member":     true,
 	"student":    true,
+	"advisor":    true,
 	"writer":     true,
 	"staff":      true,
 	"editor":     true,
@@ -59,7 +60,7 @@ func (u *adminService) UpdateUserRole(id string, role string) error {
 		return fmt.Errorf("%w: role is required", ErrValidation)
 	}
 	if !allowedRoles[role] {
-		return fmt.Errorf("%w: invalid role; allowed: member, student, writer, staff, editor, admin, superadmin", ErrValidation)
+		return fmt.Errorf("%w: invalid role; allowed: member, student, advisor, writer, staff, editor, admin, superadmin", ErrValidation)
 	}
 	return u.userRepo.UpdateRole(id, role)
 }

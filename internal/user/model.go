@@ -16,6 +16,7 @@ type User struct {
 	StudentID         *string    `json:"student_id,omitempty" gorm:"column:student_id;type:varchar(20);uniqueIndex"`
 	CurriculumID      *string    `json:"curriculum_id,omitempty" gorm:"column:curriculum_id;type:uuid"`
 	MinorDepartmentID *string    `json:"minor_department_id,omitempty" gorm:"column:minor_department_id;type:uuid"`
+	ProfessorID       *string    `json:"professor_id,omitempty" gorm:"column:professor_id;type:uuid"`
 	PDPAAgreed        bool       `json:"pdpa_agreed" gorm:"column:pdpa_agreed;not null;default:false"`
 	PDPAAgreedAt      *time.Time `json:"pdpa_agreed_at,omitempty" gorm:"column:pdpa_agreed_at"`
 	PDPAVersion       string     `json:"pdpa_version,omitempty" gorm:"column:pdpa_version;type:varchar(32);default:''"`
