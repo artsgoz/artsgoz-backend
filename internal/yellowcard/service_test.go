@@ -30,10 +30,14 @@ func newStubRepo() *stubRepo {
 	}
 }
 
-func (r *stubRepo) Create(_ context.Context, req *yellowcard.YellowCardRequest) error {
+func (r *stubRepo) CreateWithLog(_ context.Context, req *yellowcard.YellowCardRequest, logEntry *yellowcard.YellowCardLog) error {
 	r.seq++
 	req.RequestNo = r.seq
 	r.requests[req.ID] = *req
+	if logEntry != nil {
+		logEntry.RequestNo = req.RequestNo
+		r.logs = append(r.logs, *logEntry)
+	}
 	return nil
 }
 
@@ -45,9 +49,26 @@ func (r *stubRepo) FindByID(_ context.Context, id string) (*yellowcard.YellowCar
 	return &item, nil
 }
 
-func (r *stubRepo) Update(_ context.Context, req *yellowcard.YellowCardRequest) error {
+func (r *stubRepo) SaveWithLog(_ context.Context, req *yellowcard.YellowCardRequest, expectedStatus string, logEntry *yellowcard.YellowCardLog) error {
+	cur, ok := r.requests[req.ID]
+	if !ok || (expectedStatus != "" && cur.Status != expectedStatus) {
+		return yellowcard.ErrInvalidState
+	}
 	r.requests[req.ID] = *req
+	if logEntry != nil {
+		logEntry.RequestNo = req.RequestNo
+		r.logs = append(r.logs, *logEntry)
+	}
 	return nil
+}
+
+func (r *stubRepo) HasPendingRequest(_ context.Context, userID, cardType, excludeID string) (bool, error) {
+	for _, it := range r.requests {
+		if it.UserID == userID && it.CardType == cardType && it.Status == yellowcard.StatusPending && it.ID != excludeID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (r *stubRepo) List(_ context.Context, filter yellowcard.ListFilter) ([]yellowcard.YellowCardRequest, int64, error) {
@@ -111,11 +132,6 @@ func (r *stubRepo) CountByTabs(_ context.Context, advisorID string) (*yellowcard
 		}
 	}
 	return c, nil
-}
-
-func (r *stubRepo) CreateLog(_ context.Context, entry *yellowcard.YellowCardLog) error {
-	r.logs = append(r.logs, *entry)
-	return nil
 }
 
 func (r *stubRepo) ListLogs(_ context.Context, requestID string, _, _ int) ([]yellowcard.YellowCardLog, int64, error) {
@@ -299,5 +315,65 @@ func TestYellowCardService_ReapproveFromRejectionHistoryAndBatchApprove(t *testi
 	batchRes, err := svc.AdvisorApproveBatch(ctx, advisorActor, []string{req.ID, uuid.NewString()})
 	if err != nil || len(batchRes.ApprovedIDs) != 1 || len(batchRes.SkippedIDs) != 1 {
 		t.Fatalf("AdvisorApproveBatch: got=%#v err=%v", batchRes, err)
+	}
+}
+
+func TestYellowCardService_SafeguardsDuplicatePendingDraftIsolationAndValidation(t *testing.T) {
+	repo := newStubRepo()
+	svc := yellowcard.NewService(repo)
+	ctx := context.Background()
+
+	studentActor := yellowcard.ActorInfo{UserID: uuid.NewString(), Name: "นิสิต B", Role: "student"}
+
+	// Invalid avatar_url rejected
+	if _, err := svc.CreateRequest(ctx, studentActor, yellowcard.CreateRequestInput{
+		StudentSnapshot: yellowcard.StudentSnapshot{Name: "B", StudentID: "6640000222", AvatarURL: "javascript:alert(1)"},
+	}); !errors.Is(err, yellowcard.ErrValidation) {
+		t.Fatalf("expected ErrValidation for unsafe avatar_url, got %v", err)
+	}
+
+	// Invalid GPA > 4.0 rejected
+	if _, err := svc.CreateRequest(ctx, studentActor, yellowcard.CreateRequestInput{
+		StudentSnapshot: yellowcard.StudentSnapshot{Name: "B", StudentID: "6640000222"},
+		GPARecords:      []yellowcard.GPATermRecord{{Term: "1/67", GPA: 4.5}},
+	}); !errors.Is(err, yellowcard.ErrValidation) {
+		t.Fatalf("expected ErrValidation for GPA > 4.0, got %v", err)
+	}
+
+	// Draft is hidden from admin GetAdminRequest and ListAdminRequests
+	draft, err := svc.CreateRequest(ctx, studentActor, yellowcard.CreateRequestInput{
+		CardType:        yellowcard.CardTypeYellow,
+		StudentSnapshot: yellowcard.StudentSnapshot{Name: "B", StudentID: "6640000222"},
+		SubjectsSnapshot: []yellowcard.SubjectSnapshot{
+			{CourseCode: "2200101", Name: "อารยธรรม", Credits: 3, Grade: "A", SectionType: "BASIC"},
+		},
+		Submit: false,
+	})
+	if err != nil {
+		t.Fatalf("CreateRequest draft: %v", err)
+	}
+	if _, err := svc.GetAdminRequest(ctx, draft.ID); !errors.Is(err, yellowcard.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound for draft on GetAdminRequest, got %v", err)
+	}
+	if _, err := svc.ListAdminRequests(ctx, yellowcard.ListFilter{Tab: "invalid-tab"}); !errors.Is(err, yellowcard.ErrValidation) {
+		t.Fatalf("expected ErrValidation for invalid tab, got %v", err)
+	}
+	if _, err := svc.ListAdminRequests(ctx, yellowcard.ListFilter{Status: yellowcard.StatusDraft}); !errors.Is(err, yellowcard.ErrValidation) {
+		t.Fatalf("expected ErrValidation for status=draft on admin list, got %v", err)
+	}
+
+	// Submitting a second pending request of the same card_type is blocked with ErrInvalidState
+	if _, err := svc.SubmitMyRequest(ctx, studentActor, draft.ID); err != nil {
+		t.Fatalf("first submit: %v", err)
+	}
+	if _, err := svc.CreateRequest(ctx, studentActor, yellowcard.CreateRequestInput{
+		CardType:        yellowcard.CardTypeYellow,
+		StudentSnapshot: yellowcard.StudentSnapshot{Name: "B", StudentID: "6640000222"},
+		SubjectsSnapshot: []yellowcard.SubjectSnapshot{
+			{CourseCode: "2200101", Name: "อารยธรรม", Credits: 3, Grade: "A", SectionType: "BASIC"},
+		},
+		Submit: true,
+	}); !errors.Is(err, yellowcard.ErrInvalidState) {
+		t.Fatalf("expected ErrInvalidState for duplicate pending yellow card, got %v", err)
 	}
 }

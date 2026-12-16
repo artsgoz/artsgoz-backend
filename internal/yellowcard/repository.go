@@ -3,22 +3,24 @@ package yellowcard
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
+	"github.com/artsgoz/artsgoz-backend/internal/platform/postgres"
 	"github.com/artsgoz/artsgoz-backend/internal/professor"
 	"github.com/artsgoz/artsgoz-backend/internal/user"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Repository interface {
-	Create(ctx context.Context, req *YellowCardRequest) error
+	CreateWithLog(ctx context.Context, req *YellowCardRequest, logEntry *YellowCardLog) error
 	FindByID(ctx context.Context, id string) (*YellowCardRequest, error)
-	Update(ctx context.Context, req *YellowCardRequest) error
+	SaveWithLog(ctx context.Context, req *YellowCardRequest, expectedStatus string, logEntry *YellowCardLog) error
+	HasPendingRequest(ctx context.Context, userID, cardType, excludeID string) (bool, error)
 	List(ctx context.Context, filter ListFilter) ([]YellowCardRequest, int64, error)
 	CountByTabs(ctx context.Context, advisorID string) (*TabCounts, error)
-
-	CreateLog(ctx context.Context, entry *YellowCardLog) error
 	ListLogs(ctx context.Context, requestID string, page, limit int) ([]YellowCardLog, int64, error)
 
 	FindUserByID(ctx context.Context, userID string) (*user.User, error)
@@ -35,8 +37,22 @@ func NewGormRepository(db *gorm.DB) *GormRepository {
 	return &GormRepository{db: db}
 }
 
-func (r *GormRepository) Create(ctx context.Context, req *YellowCardRequest) error {
-	return r.db.WithContext(ctx).Create(req).Error
+func (r *GormRepository) CreateWithLog(ctx context.Context, req *YellowCardRequest, logEntry *YellowCardLog) error {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Omit("RequestNo").
+			Clauses(clause.Returning{Columns: []clause.Column{{Name: "request_no"}}}).
+			Create(req).Error; err != nil {
+			return err
+		}
+		if logEntry != nil {
+			logEntry.RequestNo = req.RequestNo
+			if err := tx.Create(logEntry).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return mapDBError(err)
 }
 
 func (r *GormRepository) FindByID(ctx context.Context, id string) (*YellowCardRequest, error) {
@@ -51,9 +67,45 @@ func (r *GormRepository) FindByID(ctx context.Context, id string) (*YellowCardRe
 	return &item, nil
 }
 
-func (r *GormRepository) Update(ctx context.Context, req *YellowCardRequest) error {
+func (r *GormRepository) SaveWithLog(ctx context.Context, req *YellowCardRequest, expectedStatus string, logEntry *YellowCardLog) error {
 	req.UpdatedAt = time.Now().UTC()
-	return r.db.WithContext(ctx).Save(req).Error
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		q := tx.Model(&YellowCardRequest{}).
+			Select("*").
+			Omit("RequestNo", "CreatedAt").
+			Where("id = ?", req.ID)
+		if expectedStatus != "" {
+			q = q.Where("status = ?", expectedStatus)
+		}
+		res := q.Updates(req)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrInvalidState
+		}
+		if logEntry != nil {
+			logEntry.RequestNo = req.RequestNo
+			if err := tx.Create(logEntry).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return mapDBError(err)
+}
+
+func (r *GormRepository) HasPendingRequest(ctx context.Context, userID, cardType, excludeID string) (bool, error) {
+	var count int64
+	q := r.db.WithContext(ctx).Model(&YellowCardRequest{}).
+		Where("user_id = ? AND card_type = ? AND status = ?", userID, cardType, StatusPending)
+	if excludeID != "" {
+		q = q.Where("id <> ?", excludeID)
+	}
+	if err := q.Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }
 
 func (r *GormRepository) List(ctx context.Context, filter ListFilter) ([]YellowCardRequest, int64, error) {
@@ -78,6 +130,10 @@ func (r *GormRepository) List(ctx context.Context, filter ListFilter) ([]YellowC
 			query = query.Where("status = ?", StatusRejected)
 		case "requests", "all":
 			query = query.Where("status <> ?", StatusDraft)
+		default:
+			if filter.UserID == "" {
+				query = query.Where("status <> ?", StatusDraft)
+			}
 		}
 	}
 
@@ -147,10 +203,6 @@ func (r *GormRepository) CountByTabs(ctx context.Context, advisorID string) (*Ta
 	return counts, nil
 }
 
-func (r *GormRepository) CreateLog(ctx context.Context, entry *YellowCardLog) error {
-	return r.db.WithContext(ctx).Create(entry).Error
-}
-
 func (r *GormRepository) ListLogs(ctx context.Context, requestID string, page, limit int) ([]YellowCardLog, int64, error) {
 	query := r.db.WithContext(ctx).Model(&YellowCardLog{})
 	if requestID != "" {
@@ -202,4 +254,14 @@ func (r *GormRepository) FindProfessorByIDOrEmail(ctx context.Context, professor
 		return &p, nil
 	}
 	return nil, nil
+}
+
+func mapDBError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if postgres.IsForeignKeyViolation(err) {
+		return fmt.Errorf("%w: referenced curriculum, department, or advisor not found", ErrValidation)
+	}
+	return err
 }

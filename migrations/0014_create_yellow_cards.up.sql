@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS yellow_card_requests (
 );
 
 CREATE INDEX IF NOT EXISTS idx_yellow_card_requests_user_id ON yellow_card_requests(user_id);
+CREATE INDEX IF NOT EXISTS idx_yellow_card_requests_curriculum_id ON yellow_card_requests(curriculum_id);
 CREATE INDEX IF NOT EXISTS idx_yellow_card_requests_status ON yellow_card_requests(status);
 CREATE INDEX IF NOT EXISTS idx_yellow_card_requests_card_type ON yellow_card_requests(card_type);
 CREATE INDEX IF NOT EXISTS idx_yellow_card_requests_advisor_id ON yellow_card_requests(advisor_id);

@@ -28,12 +28,11 @@ func NewHandler(service *Service, auditSvc ...*audit.Service) *Handler {
 // --- Student handlers ---
 
 func (h *Handler) Prefill(c *gin.Context) {
-	userID := server.UserID(c)
-	if userID == "" {
-		server.WriteError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+	actor, ok := requireActor(c)
+	if !ok {
 		return
 	}
-	res, err := h.service.PrefillFromTracking(c.Request.Context(), userID, c.DefaultQuery("card_type", CardTypeYellow))
+	res, err := h.service.PrefillFromTracking(c.Request.Context(), actor.UserID, c.DefaultQuery("card_type", CardTypeYellow))
 	if err != nil {
 		writeServiceError(c, err, "failed to prefill yellow card")
 		return
@@ -42,37 +41,25 @@ func (h *Handler) Prefill(c *gin.Context) {
 }
 
 func (h *Handler) ListMine(c *gin.Context) {
-	userID := server.UserID(c)
-	if userID == "" {
-		server.WriteError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+	actor, ok := requireActor(c)
+	if !ok {
 		return
 	}
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
-	res, err := h.service.ListMyRequests(c.Request.Context(), userID, page, limit)
+	page, limit := parsePaging(c)
+	res, err := h.service.ListMyRequests(c.Request.Context(), actor.UserID, page, limit)
 	if err != nil {
 		writeServiceError(c, err, "failed to list yellow card requests")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"data":    res.Items,
-		"meta": gin.H{
-			"page":        res.Page,
-			"limit":       res.Limit,
-			"total":       res.Total,
-			"total_pages": res.TotalPages,
-		},
-	})
+	writePagedJSON(c, res.Items, nil, res.Page, res.Limit, res.Total, res.TotalPages)
 }
 
 func (h *Handler) GetMine(c *gin.Context) {
-	userID := server.UserID(c)
-	if userID == "" {
-		server.WriteError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+	actor, ok := requireActor(c)
+	if !ok {
 		return
 	}
-	res, err := h.service.GetMyRequest(c.Request.Context(), userID, c.Param("id"))
+	res, err := h.service.GetMyRequest(c.Request.Context(), actor.UserID, c.Param("id"))
 	if err != nil {
 		writeServiceError(c, err, "failed to load yellow card request")
 		return
@@ -81,9 +68,8 @@ func (h *Handler) GetMine(c *gin.Context) {
 }
 
 func (h *Handler) Create(c *gin.Context) {
-	actor := actorFromContext(c)
-	if actor.UserID == "" {
-		server.WriteError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+	actor, ok := requireActor(c)
+	if !ok {
 		return
 	}
 	var req CreateRequestInput
@@ -100,9 +86,8 @@ func (h *Handler) Create(c *gin.Context) {
 }
 
 func (h *Handler) UpdateMine(c *gin.Context) {
-	userID := server.UserID(c)
-	if userID == "" {
-		server.WriteError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+	actor, ok := requireActor(c)
+	if !ok {
 		return
 	}
 	var req UpdateRequestInput
@@ -110,7 +95,7 @@ func (h *Handler) UpdateMine(c *gin.Context) {
 		server.WriteError(c, http.StatusBadRequest, "BAD_REQUEST", "invalid request payload")
 		return
 	}
-	item, err := h.service.UpdateMyRequest(c.Request.Context(), userID, c.Param("id"), req)
+	item, err := h.service.UpdateMyRequest(c.Request.Context(), actor.UserID, c.Param("id"), req)
 	if err != nil {
 		writeServiceError(c, err, "failed to update yellow card request")
 		return
@@ -119,9 +104,8 @@ func (h *Handler) UpdateMine(c *gin.Context) {
 }
 
 func (h *Handler) SubmitMine(c *gin.Context) {
-	actor := actorFromContext(c)
-	if actor.UserID == "" {
-		server.WriteError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+	actor, ok := requireActor(c)
+	if !ok {
 		return
 	}
 	item, err := h.service.SubmitMyRequest(c.Request.Context(), actor, c.Param("id"))
@@ -135,8 +119,7 @@ func (h *Handler) SubmitMine(c *gin.Context) {
 // --- Admin handlers ---
 
 func (h *Handler) ListAdmin(c *gin.Context) {
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	page, limit := parsePaging(c)
 	res, err := h.service.ListAdminRequests(c.Request.Context(), ListFilter{
 		Tab:          c.DefaultQuery("tab", "pending"),
 		Status:       c.Query("status"),
@@ -151,17 +134,7 @@ func (h *Handler) ListAdmin(c *gin.Context) {
 		writeServiceError(c, err, "failed to list yellow card requests")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"data":    res.Items,
-		"counts":  res.Counts,
-		"meta": gin.H{
-			"page":        res.Page,
-			"limit":       res.Limit,
-			"total":       res.Total,
-			"total_pages": res.TotalPages,
-		},
-	})
+	writePagedJSON(c, res.Items, res.Counts, res.Page, res.Limit, res.Total, res.TotalPages)
 }
 
 func (h *Handler) GetAdmin(c *gin.Context) {
@@ -198,17 +171,10 @@ func (h *Handler) RejectAdmin(c *gin.Context) {
 		writeServiceError(c, err, "failed to reject yellow card request")
 		return
 	}
-	detail := strings.Join(item.RejectionTags, ", ")
-	if item.RejectionNote != "" {
-		if detail != "" {
-			detail += ": "
-		}
-		detail += item.RejectionNote
-	}
 	audit.RecordFromContext(
 		c, h.auditSvc,
 		fmt.Sprintf("ส่งกลับแก้ไขใบ%sคำขอที่ %d", cardTypeThai(item.CardType), item.RequestNo),
-		"yellow_card", item.ID, detail, "denied",
+		"yellow_card", item.ID, formatRejectionDetail(item), "denied",
 	)
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": item})
 }
@@ -227,36 +193,25 @@ func (h *Handler) UpdateRejectionAdmin(c *gin.Context) {
 	audit.RecordFromContext(
 		c, h.auditSvc,
 		fmt.Sprintf("แก้ไขเหตุผลไม่อนุมัติใบ%sคำขอที่ %d", cardTypeThai(item.CardType), item.RequestNo),
-		"yellow_card", item.ID, item.RejectionNote, "denied",
+		"yellow_card", item.ID, formatRejectionDetail(item), "denied",
 	)
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": item})
 }
 
 func (h *Handler) ListAdminLogs(c *gin.Context) {
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	page, limit := parsePaging(c)
 	res, err := h.service.ListLogs(c.Request.Context(), c.Query("request_id"), page, limit)
 	if err != nil {
 		writeServiceError(c, err, "failed to list yellow card logs")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"data":    res.Items,
-		"meta": gin.H{
-			"page":        res.Page,
-			"limit":       res.Limit,
-			"total":       res.Total,
-			"total_pages": res.TotalPages,
-		},
-	})
+	writePagedJSON(c, res.Items, nil, res.Page, res.Limit, res.Total, res.TotalPages)
 }
 
 // --- Advisor handlers ---
 
 func (h *Handler) ListAdvisor(c *gin.Context) {
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	page, limit := parsePaging(c)
 	res, err := h.service.ListAdvisorRequests(c.Request.Context(), actorFromContext(c), ListFilter{
 		Status:   c.Query("status"),
 		CardType: c.Query("card_type"),
@@ -269,17 +224,7 @@ func (h *Handler) ListAdvisor(c *gin.Context) {
 		writeServiceError(c, err, "failed to list advisor yellow card requests")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"data":    res.Items,
-		"counts":  res.Counts,
-		"meta": gin.H{
-			"page":        res.Page,
-			"limit":       res.Limit,
-			"total":       res.Total,
-			"total_pages": res.TotalPages,
-		},
-	})
+	writePagedJSON(c, res.Items, res.Counts, res.Page, res.Limit, res.Total, res.TotalPages)
 }
 
 func (h *Handler) ApproveAdvisor(c *gin.Context) {
@@ -311,10 +256,21 @@ func (h *Handler) ApproveAdvisorBatch(c *gin.Context) {
 		audit.RecordFromContext(
 			c, h.auditSvc,
 			fmt.Sprintf("อาจารย์ที่ปรึกษาอนุมัติคำขอแบบกลุ่ม (%d รายการ)", len(res.ApprovedIDs)),
-			"yellow_card", strings.Join(res.ApprovedIDs, ","), "", "approved",
+			"yellow_card", fmt.Sprintf("batch:%d", len(res.ApprovedIDs)), strings.Join(res.ApprovedIDs, ","), "approved",
 		)
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": res})
+}
+
+// --- Shared handler helpers ---
+
+func requireActor(c *gin.Context) (ActorInfo, bool) {
+	actor := actorFromContext(c)
+	if actor.UserID == "" {
+		server.WriteError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+		return actor, false
+	}
+	return actor, true
 }
 
 func actorFromContext(c *gin.Context) ActorInfo {
@@ -327,6 +283,40 @@ func actorFromContext(c *gin.Context) ActorInfo {
 		Name:   strings.TrimSpace(c.GetString("username")),
 		Role:   role,
 	}
+}
+
+func parsePaging(c *gin.Context) (int, int) {
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	return page, limit
+}
+
+func writePagedJSON(c *gin.Context, data any, counts *TabCounts, page, limit int, total int64, totalPages int) {
+	body := gin.H{
+		"success": true,
+		"data":    data,
+		"meta": gin.H{
+			"page":        page,
+			"limit":       limit,
+			"total":       total,
+			"total_pages": totalPages,
+		},
+	}
+	if counts != nil {
+		body["counts"] = counts
+	}
+	c.JSON(http.StatusOK, body)
+}
+
+func formatRejectionDetail(item *YellowCardRequest) string {
+	detail := strings.Join(item.RejectionTags, ", ")
+	if item.RejectionNote != "" {
+		if detail != "" {
+			detail += ": "
+		}
+		detail += item.RejectionNote
+	}
+	return detail
 }
 
 func cardTypeThai(cardType string) string {

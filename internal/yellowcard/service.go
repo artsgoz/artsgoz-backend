@@ -21,7 +21,13 @@ var (
 	ErrInvalidState = errors.New("invalid request status transition")
 )
 
-// RejectionReasonMap normalizes both English slugs and Thai UI chip labels (Figma Process & Approval).
+const (
+	maxSubjectsPerCard   = 200
+	maxGPARecordsPerCard = 32
+	maxRejectionNoteLen  = 2000
+)
+
+// rejectionReasonMap normalizes English slugs and Thai UI chip labels (Figma Process & Approval).
 var rejectionReasonMap = map[string]string{
 	"missing_info":        "missing_info",
 	"ข้อมูลไม่ครบ":        "missing_info",
@@ -30,6 +36,21 @@ var rejectionReasonMap = map[string]string{
 	"other":               "other",
 	"อื่นๆ":               "other",
 	"อื่น ๆ":              "other",
+}
+
+var validAdminTabs = map[string]bool{
+	"pending":  true,
+	"approved": true,
+	"rejected": true,
+	"requests": true,
+	"all":      true,
+}
+
+var validAdminStatuses = map[string]bool{
+	StatusPending:         true,
+	StatusRejected:        true,
+	StatusApproved:        true,
+	StatusAdvisorApproved: true,
 }
 
 // TrackingProvider allows prefilling a yellow/blue card from the student's academic tracking overview.
@@ -118,24 +139,26 @@ func (s *Service) PrefillFromTracking(ctx context.Context, userID string, cardTy
 	if name == "" {
 		name = u.Username
 	}
-	snap := StudentSnapshot{
-		Name:      name,
-		StudentID: studentID,
-		Email:     u.Email,
-		AvatarURL: u.AvatarURL,
-		Phone:     u.Phone,
-	}
-
 	out := &PrefillResponse{
 		CardType:          ct,
 		CurriculumID:      u.CurriculumID,
 		MinorDepartmentID: u.MinorDepartmentID,
-		StudentSnapshot:   snap,
-		SubjectsSnapshot:  []SubjectSnapshot{},
+		StudentSnapshot: StudentSnapshot{
+			Name:      name,
+			StudentID: studentID,
+			Email:     u.Email,
+			AvatarURL: u.AvatarURL,
+			Phone:     u.Phone,
+		},
+		SubjectsSnapshot: []SubjectSnapshot{},
 	}
 
 	if s.tracking != nil {
-		if ov, err := s.tracking.GetTrackingOverview(ctx, userID, ""); err == nil && ov != nil {
+		ov, err := s.tracking.GetTrackingOverview(ctx, userID, "")
+		if err != nil && !errors.Is(err, academic.ErrNotFound) && !errors.Is(err, academic.ErrUserNotFound) {
+			return nil, err
+		}
+		if ov != nil {
 			if ov.Curriculum != nil {
 				out.StudentSnapshot.CurriculumName = ov.Curriculum.Name
 				if ov.Curriculum.Department != nil {
@@ -164,22 +187,12 @@ func (s *Service) PrefillFromTracking(ctx context.Context, userID string, cardTy
 }
 
 func (s *Service) ListMyRequests(ctx context.Context, userID string, page, limit int) (*ListResult, error) {
-	filter := ListFilter{UserID: userID, Page: page, Limit: limit, Sort: "newest"}
-	normalizePaging(&filter)
-	items, total, err := s.repo.List(ctx, filter)
+	page, limit = clampPaging(page, limit)
+	items, total, err := s.repo.List(ctx, ListFilter{UserID: userID, Page: page, Limit: limit, Sort: "newest"})
 	if err != nil {
 		return nil, err
 	}
-	if items == nil {
-		items = []YellowCardRequest{}
-	}
-	return &ListResult{
-		Items:      items,
-		Page:       filter.Page,
-		Limit:      filter.Limit,
-		Total:      total,
-		TotalPages: calcTotalPages(total, filter.Limit),
-	}, nil
+	return buildListResult(items, nil, page, limit, total), nil
 }
 
 func (s *Service) GetMyRequest(ctx context.Context, userID string, id string) (*DetailResult, error) {
@@ -190,14 +203,7 @@ func (s *Service) GetMyRequest(ctx context.Context, userID string, id string) (*
 	if req.UserID != userID {
 		return nil, ErrNotFound
 	}
-	logs, _, err := s.repo.ListLogs(ctx, req.ID, 1, 50)
-	if err != nil {
-		return nil, err
-	}
-	if logs == nil {
-		logs = []YellowCardLog{}
-	}
-	return &DetailResult{Request: *req, Logs: logs}, nil
+	return s.loadDetailWithLogs(ctx, req, 50)
 }
 
 func (s *Service) CreateRequest(ctx context.Context, actor ActorInfo, input CreateRequestInput) (*YellowCardRequest, error) {
@@ -218,9 +224,18 @@ func (s *Service) CreateRequest(ctx context.Context, actor ActorInfo, input Crea
 		return nil, err
 	}
 
-	studentSnap := cleanStudentSnapshot(input.StudentSnapshot)
-	subjects := cleanSubjects(input.SubjectsSnapshot)
-	gpas := nonNilGPA(input.GPARecords)
+	studentSnap, err := cleanAndValidateStudentSnapshot(input.StudentSnapshot)
+	if err != nil {
+		return nil, err
+	}
+	subjects, err := cleanAndValidateSubjects(input.SubjectsSnapshot)
+	if err != nil {
+		return nil, err
+	}
+	gpas, err := validateGPARecords(input.GPARecords)
+	if err != nil {
+		return nil, err
+	}
 
 	now := time.Now().UTC()
 	status := StatusDraft
@@ -228,6 +243,9 @@ func (s *Service) CreateRequest(ctx context.Context, actor ActorInfo, input Crea
 	action := ActionCreated
 	if input.Submit {
 		if err := validateForSubmission(studentSnap, subjects); err != nil {
+			return nil, err
+		}
+		if err := s.ensureNoDuplicatePending(ctx, actor.UserID, ct, ""); err != nil {
 			return nil, err
 		}
 		status = StatusPending
@@ -252,11 +270,10 @@ func (s *Service) CreateRequest(ctx context.Context, actor ActorInfo, input Crea
 		CreatedAt:         now,
 		UpdatedAt:         now,
 	}
-	if err := s.repo.Create(ctx, req); err != nil {
+	logEntry := buildLog(req, actor, action, "", status, nil, "")
+	if err := s.repo.CreateWithLog(ctx, req, logEntry); err != nil {
 		return nil, err
 	}
-
-	_ = s.appendLog(ctx, req, actor, action, "", status, nil, "")
 	return req, nil
 }
 
@@ -271,6 +288,7 @@ func (s *Service) UpdateMyRequest(ctx context.Context, userID string, id string,
 	if req.Status != StatusDraft && req.Status != StatusRejected {
 		return nil, fmt.Errorf("%w: only draft or rejected requests can be edited", ErrInvalidState)
 	}
+	expectedStatus := req.Status
 
 	if input.CardType != nil {
 		ct, err := normalizeCardType(*input.CardType)
@@ -301,16 +319,28 @@ func (s *Service) UpdateMyRequest(ctx context.Context, userID string, id string,
 		req.AdvisorID = v
 	}
 	if input.StudentSnapshot != nil {
-		req.StudentSnapshot = cleanStudentSnapshot(*input.StudentSnapshot)
+		snap, err := cleanAndValidateStudentSnapshot(*input.StudentSnapshot)
+		if err != nil {
+			return nil, err
+		}
+		req.StudentSnapshot = snap
 	}
 	if input.SubjectsSnapshot != nil {
-		req.SubjectsSnapshot = cleanSubjects(*input.SubjectsSnapshot)
+		subjs, err := cleanAndValidateSubjects(*input.SubjectsSnapshot)
+		if err != nil {
+			return nil, err
+		}
+		req.SubjectsSnapshot = subjs
 	}
 	if input.GPARecords != nil {
-		req.GPARecords = nonNilGPA(*input.GPARecords)
+		gpas, err := validateGPARecords(*input.GPARecords)
+		if err != nil {
+			return nil, err
+		}
+		req.GPARecords = gpas
 	}
 
-	if err := s.repo.Update(ctx, req); err != nil {
+	if err := s.repo.SaveWithLog(ctx, req, expectedStatus, nil); err != nil {
 		return nil, err
 	}
 	return req, nil
@@ -330,6 +360,9 @@ func (s *Service) SubmitMyRequest(ctx context.Context, actor ActorInfo, id strin
 	if err := validateForSubmission(req.StudentSnapshot, req.SubjectsSnapshot); err != nil {
 		return nil, err
 	}
+	if err := s.ensureNoDuplicatePending(ctx, actor.UserID, req.CardType, req.ID); err != nil {
+		return nil, err
+	}
 
 	fromStatus := req.Status
 	action := ActionSubmitted
@@ -343,19 +376,33 @@ func (s *Service) SubmitMyRequest(ctx context.Context, actor ActorInfo, id strin
 	req.Status = StatusPending
 	req.SubmittedAt = &now
 
-	if err := s.repo.Update(ctx, req); err != nil {
+	logEntry := buildLog(req, actor, action, fromStatus, StatusPending, nil, "")
+	if err := s.repo.SaveWithLog(ctx, req, fromStatus, logEntry); err != nil {
 		return nil, err
 	}
-	_ = s.appendLog(ctx, req, actor, action, fromStatus, StatusPending, nil, "")
 	return req, nil
 }
 
 // --- Admin flows (Figma Process & Approval screens) ---
 
 func (s *Service) ListAdminRequests(ctx context.Context, filter ListFilter) (*ListResult, error) {
-	if filter.Tab == "" && filter.Status == "" {
-		filter.Tab = "pending"
+	if filter.Status != "" {
+		st := strings.ToLower(strings.TrimSpace(filter.Status))
+		if !validAdminStatuses[st] {
+			return nil, fmt.Errorf("%w: invalid status filter", ErrValidation)
+		}
+		filter.Status = st
+	} else {
+		tab := strings.ToLower(strings.TrimSpace(filter.Tab))
+		if tab == "" {
+			tab = "pending"
+		}
+		if !validAdminTabs[tab] {
+			return nil, fmt.Errorf("%w: invalid tab; allowed: pending, approved, rejected, requests", ErrValidation)
+		}
+		filter.Tab = tab
 	}
+
 	if filter.CardType != "" && !strings.EqualFold(filter.CardType, "all") {
 		ct, err := normalizeCardType(filter.CardType)
 		if err != nil {
@@ -369,27 +416,17 @@ func (s *Service) ListAdminRequests(ctx context.Context, filter ListFilter) (*Li
 		}
 		filter.DepartmentID = dept
 	}
-	normalizePaging(&filter)
+	filter.Page, filter.Limit = clampPaging(filter.Page, filter.Limit)
 
 	items, total, err := s.repo.List(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
-	if items == nil {
-		items = []YellowCardRequest{}
-	}
 	counts, err := s.repo.CountByTabs(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	return &ListResult{
-		Items:      items,
-		Counts:     counts,
-		Page:       filter.Page,
-		Limit:      filter.Limit,
-		Total:      total,
-		TotalPages: calcTotalPages(total, filter.Limit),
-	}, nil
+	return buildListResult(items, counts, filter.Page, filter.Limit, total), nil
 }
 
 func (s *Service) GetAdminRequest(ctx context.Context, id string) (*DetailResult, error) {
@@ -397,14 +434,10 @@ func (s *Service) GetAdminRequest(ctx context.Context, id string) (*DetailResult
 	if err != nil {
 		return nil, err
 	}
-	logs, _, err := s.repo.ListLogs(ctx, req.ID, 1, 100)
-	if err != nil {
-		return nil, err
+	if req.Status == StatusDraft {
+		return nil, ErrNotFound
 	}
-	if logs == nil {
-		logs = []YellowCardLog{}
-	}
-	return &DetailResult{Request: *req, Logs: logs}, nil
+	return s.loadDetailWithLogs(ctx, req, 100)
 }
 
 // ApproveRequest approves a pending request (or re-approves a rejected request from Rejection History Recheck).
@@ -422,18 +455,15 @@ func (s *Service) ApproveRequest(ctx context.Context, id string, actor ActorInfo
 	if fromStatus == StatusRejected {
 		action = ActionReapproved
 	}
-	now := time.Now().UTC()
 	req.Status = StatusApproved
 	req.RejectionTags = []string{}
 	req.RejectionNote = ""
-	req.ReviewedBy = optionalUUIDPtr(actor.UserID)
-	req.ReviewedByName = actorDisplayName(actor)
-	req.ReviewedAt = &now
+	stampAdminReview(req, actor, time.Now().UTC())
 
-	if err := s.repo.Update(ctx, req); err != nil {
+	logEntry := buildLog(req, actor, action, fromStatus, StatusApproved, nil, "อนุมัติและส่งให้อาจารย์")
+	if err := s.repo.SaveWithLog(ctx, req, fromStatus, logEntry); err != nil {
 		return nil, err
 	}
-	_ = s.appendLog(ctx, req, actor, action, fromStatus, StatusApproved, nil, "อนุมัติและส่งให้อาจารย์")
 	return req, nil
 }
 
@@ -446,24 +476,20 @@ func (s *Service) RejectRequest(ctx context.Context, id string, actor ActorInfo,
 	if req.Status != StatusPending {
 		return nil, fmt.Errorf("%w: only pending requests can be rejected", ErrInvalidState)
 	}
-
 	tags, note, err := normalizeRejectionInput(input)
 	if err != nil {
 		return nil, err
 	}
 
-	now := time.Now().UTC()
 	req.Status = StatusRejected
 	req.RejectionTags = tags
 	req.RejectionNote = note
-	req.ReviewedBy = optionalUUIDPtr(actor.UserID)
-	req.ReviewedByName = actorDisplayName(actor)
-	req.ReviewedAt = &now
+	stampAdminReview(req, actor, time.Now().UTC())
 
-	if err := s.repo.Update(ctx, req); err != nil {
+	logEntry := buildLog(req, actor, ActionRejected, StatusPending, StatusRejected, tags, note)
+	if err := s.repo.SaveWithLog(ctx, req, StatusPending, logEntry); err != nil {
 		return nil, err
 	}
-	_ = s.appendLog(ctx, req, actor, ActionRejected, StatusPending, StatusRejected, tags, note)
 	return req, nil
 }
 
@@ -476,23 +502,19 @@ func (s *Service) UpdateRejection(ctx context.Context, id string, actor ActorInf
 	if req.Status != StatusRejected {
 		return nil, fmt.Errorf("%w: only rejected requests can update rejection reason", ErrInvalidState)
 	}
-
 	tags, note, err := normalizeRejectionInput(input)
 	if err != nil {
 		return nil, err
 	}
 
-	now := time.Now().UTC()
 	req.RejectionTags = tags
 	req.RejectionNote = note
-	req.ReviewedBy = optionalUUIDPtr(actor.UserID)
-	req.ReviewedByName = actorDisplayName(actor)
-	req.ReviewedAt = &now
+	stampAdminReview(req, actor, time.Now().UTC())
 
-	if err := s.repo.Update(ctx, req); err != nil {
+	logEntry := buildLog(req, actor, ActionRejectionUpdated, StatusRejected, StatusRejected, tags, note)
+	if err := s.repo.SaveWithLog(ctx, req, StatusRejected, logEntry); err != nil {
 		return nil, err
 	}
-	_ = s.appendLog(ctx, req, actor, ActionRejectionUpdated, StatusRejected, StatusRejected, tags, note)
 	return req, nil
 }
 
@@ -503,15 +525,7 @@ func (s *Service) ListLogs(ctx context.Context, requestID string, page, limit in
 		}
 		requestID = trimmed
 	}
-	if page < 1 {
-		page = 1
-	}
-	if limit < 1 {
-		limit = 20
-	}
-	if limit > 100 {
-		limit = 100
-	}
+	page, limit = clampPaging(page, limit)
 	items, total, err := s.repo.ListLogs(ctx, requestID, page, limit)
 	if err != nil {
 		return nil, err
@@ -536,41 +550,30 @@ func (s *Service) ListAdvisorRequests(ctx context.Context, actor ActorInfo, filt
 		return nil, err
 	}
 	if !isPrivileged && advisorProfID == "" {
-		return &ListResult{
-			Items:      []YellowCardRequest{},
-			Counts:     &TabCounts{},
-			Page:       1,
-			Limit:      20,
-			Total:      0,
-			TotalPages: 1,
-		}, nil
+		return buildListResult(nil, &TabCounts{}, 1, 20, 0), nil
 	}
 
 	filter.AdvisorID = advisorProfID
-	if filter.Status == "" {
-		filter.Tab = "approved" // approved + advisor_approved
+	if filter.Status != "" {
+		st := strings.ToLower(strings.TrimSpace(filter.Status))
+		if st != StatusApproved && st != StatusAdvisorApproved {
+			return nil, fmt.Errorf("%w: invalid advisor status filter", ErrValidation)
+		}
+		filter.Status = st
+	} else {
+		filter.Tab = "approved"
 	}
-	normalizePaging(&filter)
+	filter.Page, filter.Limit = clampPaging(filter.Page, filter.Limit)
 
 	items, total, err := s.repo.List(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
-	if items == nil {
-		items = []YellowCardRequest{}
-	}
 	counts, err := s.repo.CountByTabs(ctx, advisorProfID)
 	if err != nil {
 		return nil, err
 	}
-	return &ListResult{
-		Items:      items,
-		Counts:     counts,
-		Page:       filter.Page,
-		Limit:      filter.Limit,
-		Total:      total,
-		TotalPages: calcTotalPages(total, filter.Limit),
-	}, nil
+	return buildListResult(items, counts, filter.Page, filter.Limit, total), nil
 }
 
 func (s *Service) AdvisorApprove(ctx context.Context, actor ActorInfo, id string) (*YellowCardRequest, error) {
@@ -578,14 +581,44 @@ func (s *Service) AdvisorApprove(ctx context.Context, actor ActorInfo, id string
 	if err != nil {
 		return nil, err
 	}
+	return s.advisorApproveWithScope(ctx, actor, advisorProfID, isPrivileged, id)
+}
+
+func (s *Service) AdvisorApproveBatch(ctx context.Context, actor ActorInfo, ids []string) (*BatchApproveResult, error) {
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("%w: ids are required", ErrValidation)
+	}
+	if len(ids) > 100 {
+		return nil, fmt.Errorf("%w: at most 100 ids per batch", ErrValidation)
+	}
+	// Resolve advisor scope once for the entire batch (avoids N+1 lookups).
+	advisorProfID, isPrivileged, err := s.resolveAdvisorScope(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+
+	res := &BatchApproveResult{ApprovedIDs: []string{}, SkippedIDs: []string{}}
+	for _, rawID := range ids {
+		id := strings.TrimSpace(rawID)
+		if id == "" {
+			continue
+		}
+		if _, err := s.advisorApproveWithScope(ctx, actor, advisorProfID, isPrivileged, id); err != nil {
+			res.SkippedIDs = append(res.SkippedIDs, id)
+			continue
+		}
+		res.ApprovedIDs = append(res.ApprovedIDs, id)
+	}
+	return res, nil
+}
+
+func (s *Service) advisorApproveWithScope(ctx context.Context, actor ActorInfo, advisorProfID string, isPrivileged bool, id string) (*YellowCardRequest, error) {
 	req, err := s.findByIDValidated(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if !isPrivileged {
-		if advisorProfID == "" || req.AdvisorID == nil || *req.AdvisorID != advisorProfID {
-			return nil, ErrForbidden
-		}
+	if !isPrivileged && (advisorProfID == "" || req.AdvisorID == nil || *req.AdvisorID != advisorProfID) {
+		return nil, ErrForbidden
 	}
 	if req.Status != StatusApproved {
 		return nil, fmt.Errorf("%w: only admin-approved requests can be approved by advisor", ErrInvalidState)
@@ -597,39 +630,36 @@ func (s *Service) AdvisorApprove(ctx context.Context, actor ActorInfo, id string
 	req.AdvisorApprovedByName = actorDisplayName(actor)
 	req.AdvisorApprovedAt = &now
 
-	if err := s.repo.Update(ctx, req); err != nil {
+	logEntry := buildLog(req, actor, ActionAdvisorApproved, StatusApproved, StatusAdvisorApproved, nil, "อาจารย์ที่ปรึกษาอนุมัติแล้ว")
+	if err := s.repo.SaveWithLog(ctx, req, StatusApproved, logEntry); err != nil {
 		return nil, err
 	}
-	_ = s.appendLog(ctx, req, actor, ActionAdvisorApproved, StatusApproved, StatusAdvisorApproved, nil, "อาจารย์ที่ปรึกษาอนุมัติแล้ว")
 	return req, nil
 }
 
-func (s *Service) AdvisorApproveBatch(ctx context.Context, actor ActorInfo, ids []string) (*BatchApproveResult, error) {
-	if len(ids) == 0 {
-		return nil, fmt.Errorf("%w: ids are required", ErrValidation)
+// --- Internal helpers ---
+
+func (s *Service) ensureNoDuplicatePending(ctx context.Context, userID, cardType, excludeID string) error {
+	exists, err := s.repo.HasPendingRequest(ctx, userID, cardType, excludeID)
+	if err != nil {
+		return err
 	}
-	if len(ids) > 100 {
-		return nil, fmt.Errorf("%w: at most 100 ids per batch", ErrValidation)
+	if exists {
+		return fmt.Errorf("%w: you already have a pending %s card request", ErrInvalidState, cardType)
 	}
-	res := &BatchApproveResult{
-		ApprovedIDs: []string{},
-		SkippedIDs:  []string{},
-	}
-	for _, rawID := range ids {
-		id := strings.TrimSpace(rawID)
-		if id == "" {
-			continue
-		}
-		if _, err := s.AdvisorApprove(ctx, actor, id); err != nil {
-			res.SkippedIDs = append(res.SkippedIDs, id)
-			continue
-		}
-		res.ApprovedIDs = append(res.ApprovedIDs, id)
-	}
-	return res, nil
+	return nil
 }
 
-// --- Internal helpers ---
+func (s *Service) loadDetailWithLogs(ctx context.Context, req *YellowCardRequest, limit int) (*DetailResult, error) {
+	logs, _, err := s.repo.ListLogs(ctx, req.ID, 1, limit)
+	if err != nil {
+		return nil, err
+	}
+	if logs == nil {
+		logs = []YellowCardLog{}
+	}
+	return &DetailResult{Request: *req, Logs: logs}, nil
+}
 
 func (s *Service) resolveAdvisorScope(ctx context.Context, actor ActorInfo) (professorID string, isPrivileged bool, err error) {
 	role := strings.ToLower(strings.TrimSpace(actor.Role))
@@ -637,18 +667,12 @@ func (s *Service) resolveAdvisorScope(ctx context.Context, actor ActorInfo) (pro
 		return "", true, nil
 	}
 	u, err := s.repo.FindUserByID(ctx, actor.UserID)
-	if err != nil {
+	if err != nil || u == nil {
 		return "", false, err
-	}
-	if u == nil {
-		return "", false, nil
 	}
 	prof, err := s.repo.FindProfessorByIDOrEmail(ctx, u.ProfessorID, u.Email)
-	if err != nil {
+	if err != nil || prof == nil {
 		return "", false, err
-	}
-	if prof == nil {
-		return "", false, nil
 	}
 	return prof.ID, false, nil
 }
@@ -667,18 +691,28 @@ func (s *Service) findByIDValidated(ctx context.Context, id string) (*YellowCard
 	return req, nil
 }
 
-func (s *Service) appendLog(ctx context.Context, req *YellowCardRequest, actor ActorInfo, action, fromStatus, toStatus string, tags []string, note string) error {
+func stampAdminReview(req *YellowCardRequest, actor ActorInfo, now time.Time) {
+	req.ReviewedBy = optionalUUIDPtr(actor.UserID)
+	req.ReviewedByName = actorDisplayName(actor)
+	req.ReviewedAt = &now
+}
+
+func buildLog(req *YellowCardRequest, actor ActorInfo, action, fromStatus, toStatus string, tags []string, note string) *YellowCardLog {
 	if tags == nil {
 		tags = []string{}
 	}
-	entry := &YellowCardLog{
+	role := server.TruncateRunes(actor.Role, 50)
+	if role == "" {
+		role = "member"
+	}
+	return &YellowCardLog{
 		ID:            uuid.NewString(),
 		RequestID:     req.ID,
 		RequestNo:     req.RequestNo,
 		RevisionNo:    req.RevisionNo,
 		ActorID:       optionalUUIDPtr(actor.UserID),
 		ActorName:     server.TruncateRunes(actorDisplayName(actor), 255),
-		ActorRole:     server.TruncateRunes(actor.Role, 50),
+		ActorRole:     role,
 		Action:        action,
 		FromStatus:    fromStatus,
 		ToStatus:      toStatus,
@@ -686,7 +720,6 @@ func (s *Service) appendLog(ctx context.Context, req *YellowCardRequest, actor A
 		Note:          strings.TrimSpace(note),
 		CreatedAt:     time.Now().UTC(),
 	}
-	return s.repo.CreateLog(ctx, entry)
 }
 
 func normalizeCardType(raw string) (string, error) {
@@ -718,6 +751,9 @@ func normalizeRejectionInput(input RejectInput) ([]string, string, error) {
 		}
 	}
 	note := strings.TrimSpace(input.Note)
+	if err := server.ValidateMaxLen("note", note, maxRejectionNoteLen, ErrValidation); err != nil {
+		return nil, "", err
+	}
 	if len(tags) == 0 && note == "" {
 		return nil, "", fmt.Errorf("%w: at least one rejection tag or note is required", ErrValidation)
 	}
@@ -737,8 +773,8 @@ func validateForSubmission(snap StudentSnapshot, subjects []SubjectSnapshot) err
 	return nil
 }
 
-func cleanStudentSnapshot(s StudentSnapshot) StudentSnapshot {
-	return StudentSnapshot{
+func cleanAndValidateStudentSnapshot(s StudentSnapshot) (StudentSnapshot, error) {
+	out := StudentSnapshot{
 		Name:           strings.TrimSpace(s.Name),
 		StudentID:      strings.TrimSpace(s.StudentID),
 		Email:          strings.TrimSpace(s.Email),
@@ -750,11 +786,15 @@ func cleanStudentSnapshot(s StudentSnapshot) StudentSnapshot {
 		Address:        strings.TrimSpace(s.Address),
 		Phone:          strings.TrimSpace(s.Phone),
 	}
+	if out.AvatarURL != "" && !server.IsSafeHTTPURL(out.AvatarURL) {
+		return out, fmt.Errorf("%w: student_snapshot.avatar_url must be a valid http or https URL", ErrValidation)
+	}
+	return out, nil
 }
 
-func cleanSubjects(items []SubjectSnapshot) []SubjectSnapshot {
-	if items == nil {
-		return []SubjectSnapshot{}
+func cleanAndValidateSubjects(items []SubjectSnapshot) ([]SubjectSnapshot, error) {
+	if len(items) > maxSubjectsPerCard {
+		return nil, fmt.Errorf("%w: subjects_snapshot exceeds maximum of %d items", ErrValidation, maxSubjectsPerCard)
 	}
 	out := make([]SubjectSnapshot, 0, len(items))
 	for _, it := range items {
@@ -762,6 +802,9 @@ func cleanSubjects(items []SubjectSnapshot) []SubjectSnapshot {
 		name := strings.TrimSpace(it.Name)
 		if code == "" && name == "" {
 			continue
+		}
+		if it.Credits < 0 || it.Credits > 12 {
+			return nil, fmt.Errorf("%w: subject credits must be between 0 and 12", ErrValidation)
 		}
 		out = append(out, SubjectSnapshot{
 			CourseID:    strings.TrimSpace(it.CourseID),
@@ -774,14 +817,25 @@ func cleanSubjects(items []SubjectSnapshot) []SubjectSnapshot {
 			GroupName:   strings.TrimSpace(it.GroupName),
 		})
 	}
-	return out
+	return out, nil
 }
 
-func nonNilGPA(items []GPATermRecord) []GPATermRecord {
-	if items == nil {
-		return []GPATermRecord{}
+func validateGPARecords(items []GPATermRecord) ([]GPATermRecord, error) {
+	if len(items) > maxGPARecordsPerCard {
+		return nil, fmt.Errorf("%w: gpa_records exceeds maximum of %d items", ErrValidation, maxGPARecordsPerCard)
 	}
-	return items
+	if items == nil {
+		return []GPATermRecord{}, nil
+	}
+	for _, g := range items {
+		if g.GPA < 0 || g.GPA > 4.0 || g.GPAX < 0 || g.GPAX > 4.0 {
+			return nil, fmt.Errorf("%w: gpa and gpax must be between 0 and 4.0", ErrValidation)
+		}
+		if g.CA < 0 || g.CG < 0 || g.CAX < 0 || g.CGX < 0 {
+			return nil, fmt.Errorf("%w: credit totals in gpa_records must be non-negative", ErrValidation)
+		}
+	}
+	return items, nil
 }
 
 func validateOptionalUUID(field string, raw *string) (*string, error) {
@@ -816,16 +870,17 @@ func actorDisplayName(actor ActorInfo) string {
 	return "User"
 }
 
-func normalizePaging(filter *ListFilter) {
-	if filter.Page < 1 {
-		filter.Page = 1
+func clampPaging(page, limit int) (int, int) {
+	if page < 1 {
+		page = 1
 	}
-	if filter.Limit < 1 {
-		filter.Limit = 20
+	if limit < 1 {
+		limit = 20
 	}
-	if filter.Limit > 100 {
-		filter.Limit = 100
+	if limit > 100 {
+		limit = 100
 	}
+	return page, limit
 }
 
 func calcTotalPages(total int64, limit int) int {
@@ -834,4 +889,18 @@ func calcTotalPages(total int64, limit int) int {
 		return 1
 	}
 	return pages
+}
+
+func buildListResult(items []YellowCardRequest, counts *TabCounts, page, limit int, total int64) *ListResult {
+	if items == nil {
+		items = []YellowCardRequest{}
+	}
+	return &ListResult{
+		Items:      items,
+		Counts:     counts,
+		Page:       page,
+		Limit:      limit,
+		Total:      total,
+		TotalPages: calcTotalPages(total, limit),
+	}
 }

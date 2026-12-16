@@ -59,7 +59,7 @@ type GPATermRecord struct {
 
 type YellowCardRequest struct {
 	ID                    string            `json:"id" gorm:"type:uuid;primaryKey"`
-	RequestNo             int64             `json:"request_no" gorm:"column:request_no;autoIncrement;uniqueIndex"`
+	RequestNo             int64             `json:"request_no" gorm:"column:request_no;type:bigserial;default:(-);->;uniqueIndex"`
 	CardType              string            `json:"card_type" gorm:"column:card_type;type:varchar(20);not null;default:'yellow';index"`
 	RevisionNo            int               `json:"revision_no" gorm:"column:revision_no;not null;default:1"`
 	UserID                string            `json:"user_id" gorm:"column:user_id;type:uuid;not null;index"`
