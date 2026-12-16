@@ -22,7 +22,7 @@ var (
 
 func isCMSRole(role string) bool {
 	r := strings.ToLower(strings.TrimSpace(role))
-	return r == "writer" || r == "editor" || r == "superadmin" || r == "admin"
+	return r == "writer" || r == "staff" || r == "editor" || r == "superadmin" || r == "admin"
 }
 
 type CreateArticleInput struct {

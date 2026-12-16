@@ -574,3 +574,74 @@ func TestE2E_TC_PUB_005_PublicFeedContainsOnlyPublishedArticles(t *testing.T) {
 		}
 	}
 }
+
+// TC-RBAC-006 [Regression]: Staff role (allowed by app.go middleware) can create, update, and publish articles
+func TestE2E_TC_RBAC_006_StaffCanCreateUpdateAndPublishArticle(t *testing.T) {
+	router, _ := setupE2ETestRouter()
+
+	// 1. Staff creates and publishes an article
+	createPayload := map[string]interface{}{
+		"title":   "ข่าวสารจากฝ่ายสาราณียกร",
+		"content": "<p>เนื้อหาบทความใหม่</p>",
+		"status":  "published",
+	}
+	createBody, _ := json.Marshal(createPayload)
+	createReq, _ := http.NewRequest(http.MethodPost, "/api/v1/admin/articles", bytes.NewReader(createBody))
+	createReq.Header.Set("Content-Type", "application/json")
+	createReq.Header.Set("X-User-ID", "staff-1")
+	createReq.Header.Set("X-User-Name", "Staff User")
+	createReq.Header.Set("X-User-Role", "staff")
+
+	createRec := httptest.NewRecorder()
+	router.ServeHTTP(createRec, createReq)
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("[TC-RBAC-006] expected 201 Created for staff, got %d: %s", createRec.Code, createRec.Body.String())
+	}
+
+	var createdEnv struct {
+		Data Article `json:"data"`
+	}
+	if err := json.Unmarshal(createRec.Body.Bytes(), &createdEnv); err != nil {
+		t.Fatalf("[TC-RBAC-006] unmarshal create response: %v", err)
+	}
+	if createdEnv.Data.Status != StatusPublished {
+		t.Fatalf("[TC-RBAC-006] expected published status, got %q", createdEnv.Data.Status)
+	}
+
+	// 2. Staff updates the published article
+	updatePayload := map[string]interface{}{
+		"title":   "ข่าวสารจากฝ่ายสาราณียกร (แก้ไขแล้ว)",
+		"content": "<p>เนื้อหาที่แก้ไขแล้ว</p>",
+		"status":  "published",
+	}
+	updateBody, _ := json.Marshal(updatePayload)
+	updateReq, _ := http.NewRequest(http.MethodPut, "/api/v1/admin/articles/"+createdEnv.Data.ID, bytes.NewReader(updateBody))
+	updateReq.Header.Set("Content-Type", "application/json")
+	updateReq.Header.Set("X-User-ID", "staff-2")
+	updateReq.Header.Set("X-User-Name", "Other Staff")
+	updateReq.Header.Set("X-User-Role", "staff")
+
+	updateRec := httptest.NewRecorder()
+	router.ServeHTTP(updateRec, updateReq)
+	if updateRec.Code != http.StatusOK {
+		t.Fatalf("[TC-RBAC-006] expected 200 OK for staff update, got %d: %s", updateRec.Code, updateRec.Body.String())
+	}
+
+	// 3. Public feed shows the updated published article
+	listReq, _ := http.NewRequest(http.MethodGet, "/api/v1/articles", nil)
+	listRec := httptest.NewRecorder()
+	router.ServeHTTP(listRec, listReq)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("[TC-RBAC-006] expected 200 OK for public feed, got %d: %s", listRec.Code, listRec.Body.String())
+	}
+
+	var listRes struct {
+		Data []Article `json:"data"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listRes); err != nil {
+		t.Fatalf("[TC-RBAC-006] unmarshal list response: %v", err)
+	}
+	if len(listRes.Data) != 1 || listRes.Data[0].Title != "ข่าวสารจากฝ่ายสาราณียกร (แก้ไขแล้ว)" {
+		t.Fatalf("[TC-RBAC-006] expected updated article in public feed, got %+v", listRes.Data)
+	}
+}
