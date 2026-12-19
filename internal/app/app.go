@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	gcs "cloud.google.com/go/storage"
 	"github.com/artsgoz/artsgoz-backend/internal/academic"
 	"github.com/artsgoz/artsgoz-backend/internal/activity"
 	"github.com/artsgoz/artsgoz-backend/internal/article"
@@ -53,6 +55,7 @@ func Run() error {
 	databaseConfig := postgres.Config{
 		Host: cfg.DBHost, Port: cfg.DBPort, User: cfg.DBUser,
 		Password: cfg.DBPassword, Database: cfg.DBName, SSLMode: cfg.DBSSLMode,
+		MaxOpenConns: cfg.DBMaxOpenConns,
 	}
 	database, err := postgres.New(startupCtx, databaseConfig)
 	if err != nil {
@@ -64,13 +67,21 @@ func Run() error {
 		}
 	}()
 
-	engine := server.New(cfg.GinMode, cfg.CORSAllowedOrigins...)
-	if err := os.MkdirAll(filepath.Join(cfg.UploadDir, "avatars"), 0755); err != nil {
+	storage, closeStorage, err := newStorageProvider(ctx, cfg)
+	if err != nil {
 		return err
 	}
-	engine.Static("/uploads", cfg.UploadDir)
+	defer closeStorage()
 
-	RegisterRoutes(engine, database.DB, firebaseClient, cfg)
+	engine := server.New(cfg.GinMode, cfg.CORSAllowedOrigins...)
+	if cfg.StorageBucket == "" {
+		if err := os.MkdirAll(filepath.Join(cfg.UploadDir, "avatars"), 0755); err != nil {
+			return err
+		}
+		engine.Static("/uploads", cfg.UploadDir)
+	}
+
+	RegisterRoutesWithStorage(engine, database.DB, firebaseClient, cfg, storage)
 
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -104,9 +115,30 @@ func Run() error {
 	}
 }
 
+func newStorageProvider(ctx context.Context, cfg config.Config) (media.StorageProvider, func(), error) {
+	if cfg.StorageBucket == "" {
+		return media.NewLocalStorageProvider(cfg.UploadDir, cfg.UploadBaseURL), func() {}, nil
+	}
+	client, err := gcs.NewClient(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create cloud storage client: %w", err)
+	}
+	closeClient := func() {
+		if err := client.Close(); err != nil {
+			log.Printf("close cloud storage client: %v", err)
+		}
+	}
+	return media.NewGCSStorageProvider(client, cfg.StorageBucket), closeClient, nil
+}
+
 // RegisterRoutes is shared by both entrypoints and can be checked without starting a database.
+// It stores uploads on local disk; use RegisterRoutesWithStorage to choose a provider.
 func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.FirebaseClient, cfg config.Config) {
-	server.RegisterHealthz(engine, func(ctx context.Context) error {
+	RegisterRoutesWithStorage(engine, db, firebaseClient, cfg, media.NewLocalStorageProvider(cfg.UploadDir, cfg.UploadBaseURL))
+}
+
+func RegisterRoutesWithStorage(engine *gin.Engine, db *gorm.DB, firebaseClient auth.FirebaseClient, cfg config.Config, storage media.StorageProvider) {
+	server.RegisterReadiness(engine, func(ctx context.Context) error {
 		if db == nil {
 			return errors.New("database is not configured")
 		}
@@ -120,7 +152,7 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 	authService := auth.NewService(userRepo, firebaseClient)
 	requireAuth := auth.Middleware(authService)
 	optionalAuth := auth.OptionalMiddleware(authService)
-	userHandler := user.NewAdminHandler(user.NewAdminService(userRepo), cfg.UploadDir)
+	userHandler := user.NewAdminHandler(user.NewAdminService(userRepo), storage)
 	activityService := activity.NewService(activity.NewGormRepository(db))
 	activityHandler := activity.NewHandler(activityService)
 	commentRepository := comment.NewGormRepository(db)
@@ -139,10 +171,6 @@ func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.Firebas
 	contactRateLimit := server.RateLimit(5, 10*time.Minute)
 	reviewRateLimit := server.RateLimit(5, 10*time.Minute)
 	adminRoles := server.RequireRoles(server.RoleEditor, server.RoleStaff, server.RoleSuperAdmin, server.RoleAdmin)
-	var storage media.StorageProvider = media.NewLocalStorageProvider(cfg.UploadDir, cfg.UploadBaseURL)
-	if cfg.StorageBucket != "" {
-		storage = media.NewCloudStorageProvider(cfg.StorageBucket, "", storage)
-	}
 	mediaHandler := media.NewHandler(media.NewService(storage))
 	for _, prefix := range []string{"/api", "/api/v1"} {
 		api := engine.Group(prefix)

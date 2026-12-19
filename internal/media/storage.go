@@ -3,9 +3,13 @@ package media
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
+
+	"cloud.google.com/go/storage"
 )
 
 type StorageProvider interface {
@@ -34,8 +38,11 @@ func NewLocalStorageProvider(baseDir, baseURL string) *LocalStorageProvider {
 }
 
 func (l *LocalStorageProvider) Upload(_ context.Context, relativePath string, data []byte, _ string) (string, error) {
-	cleanRelPath := filepath.Clean(relativePath)
-	targetPath := filepath.Join(l.BaseDir, cleanRelPath)
+	objectPath, err := cleanObjectPath(relativePath)
+	if err != nil {
+		return "", err
+	}
+	targetPath := filepath.Join(l.BaseDir, filepath.FromSlash(objectPath))
 
 	if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
 		return "", fmt.Errorf("create storage directories: %w", err)
@@ -45,40 +52,61 @@ func (l *LocalStorageProvider) Upload(_ context.Context, relativePath string, da
 		return "", fmt.Errorf("write uploaded file: %w", err)
 	}
 
-	urlPath := "/" + strings.ReplaceAll(cleanRelPath, "\\", "/")
-	return l.BaseURL + urlPath, nil
+	return l.BaseURL + "/" + objectPath, nil
 }
 
-// CloudStorageProvider handles uploading to Cloud Storage (Firebase/GCS/S3)
-type CloudStorageProvider struct {
+type ObjectWriterFactory func(ctx context.Context, bucket, object, contentType string) io.WriteCloser
+
+type GCSStorageProvider struct {
 	BucketName string
-	PublicURL  string
-	// Fallback to local storage if bucket name or cloud credentials not set
-	fallback StorageProvider
+	newWriter  ObjectWriterFactory
 }
 
-func NewCloudStorageProvider(bucketName, publicURL string, fallback StorageProvider) *CloudStorageProvider {
-	return &CloudStorageProvider{
+var _ StorageProvider = (*GCSStorageProvider)(nil)
+
+func NewGCSStorageProvider(client *storage.Client, bucketName string) *GCSStorageProvider {
+	return NewGCSStorageProviderWithWriter(bucketName, func(ctx context.Context, bucket, object, contentType string) io.WriteCloser {
+		writer := client.Bucket(bucket).Object(object).NewWriter(ctx)
+		writer.ContentType = contentType
+		writer.CacheControl = "public, max-age=31536000, immutable"
+		return writer
+	})
+}
+
+func NewGCSStorageProviderWithWriter(bucketName string, newWriter ObjectWriterFactory) *GCSStorageProvider {
+	return &GCSStorageProvider{
 		BucketName: bucketName,
-		PublicURL:  strings.TrimRight(publicURL, "/"),
-		fallback:   fallback,
+		newWriter:  newWriter,
 	}
 }
 
-func (c *CloudStorageProvider) Upload(ctx context.Context, relativePath string, data []byte, contentType string) (string, error) {
-	// If bucket is not configured, gracefully use fallback local storage
-	if c.BucketName == "" {
-		if c.fallback != nil {
-			return c.fallback.Upload(ctx, relativePath, data, contentType)
-		}
+func (g *GCSStorageProvider) Upload(ctx context.Context, relativePath string, data []byte, contentType string) (string, error) {
+	if g.BucketName == "" {
 		return "", fmt.Errorf("cloud storage bucket is not configured")
 	}
-
-	// When Cloud Storage bucket is configured:
-	// Constructs standard public GCS / Firebase Storage URL
-	cleanRelPath := strings.ReplaceAll(filepath.Clean(relativePath), "\\", "/")
-	if c.PublicURL != "" {
-		return fmt.Sprintf("%s/%s", c.PublicURL, cleanRelPath), nil
+	objectPath, err := cleanObjectPath(relativePath)
+	if err != nil {
+		return "", err
 	}
-	return fmt.Sprintf("https://storage.googleapis.com/%s/%s", c.BucketName, cleanRelPath), nil
+
+	writer := g.newWriter(ctx, g.BucketName, objectPath, contentType)
+	if _, err := writer.Write(data); err != nil {
+		_ = writer.Close()
+		return "", fmt.Errorf("write object to cloud storage: %w", err)
+	}
+
+	if err := writer.Close(); err != nil {
+		return "", fmt.Errorf("finalize cloud storage upload: %w", err)
+	}
+
+	return fmt.Sprintf("https://storage.googleapis.com/%s/%s", g.BucketName, objectPath), nil
+}
+
+func cleanObjectPath(relativePath string) (string, error) {
+	cleaned := path.Clean("/" + strings.ReplaceAll(relativePath, "\\", "/"))
+	cleaned = strings.TrimPrefix(cleaned, "/")
+	if cleaned == "" {
+		return "", fmt.Errorf("storage path is empty")
+	}
+	return cleaned, nil
 }
