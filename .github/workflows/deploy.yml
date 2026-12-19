@@ -2,7 +2,8 @@ name: Build, Push, and Deploy Go App
 
 on:
   push:
-    branches: [main, develop, staging]
+    branches: [main, prod, develop, staging]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -50,8 +51,9 @@ jobs:
           file: Dockerfile
           push: true
           tags: |
-            ${{ steps.image.outputs.name }}:${{ github.ref_name == 'main' && 'latest' || github.ref_name }}
+            ${{ steps.image.outputs.name }}:${{ github.ref_name }}
             ${{ steps.image.outputs.name }}:${{ github.sha }}
+            ${{ (github.ref_name == 'main' || github.ref_name == 'prod') && format('{0}:latest', steps.image.outputs.name) || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -77,7 +79,7 @@ jobs:
   #           set -eu
 
   #           case "$DEPLOY_BRANCH" in
-  #             main)
+  #             main|prod)
   #               CONTAINER_NAME=artsgoz-backend
   #               CONFIG_DIR=/opt/artsgoz
   #               HOST_PORT=8080
