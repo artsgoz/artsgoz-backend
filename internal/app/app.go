@@ -7,10 +7,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
-
-	"path/filepath"
 
 	"github.com/artsgoz/artsgoz-backend/internal/academic"
 	"github.com/artsgoz/artsgoz-backend/internal/activity"
@@ -107,6 +106,16 @@ func Run() error {
 
 // RegisterRoutes is shared by both entrypoints and can be checked without starting a database.
 func RegisterRoutes(engine *gin.Engine, db *gorm.DB, firebaseClient auth.FirebaseClient, cfg config.Config) {
+	server.RegisterHealthz(engine, func(ctx context.Context) error {
+		if db == nil {
+			return errors.New("database is not configured")
+		}
+		sqlDB, err := db.DB()
+		if err != nil {
+			return err
+		}
+		return sqlDB.PingContext(ctx)
+	})
 	userRepo := user.NewGormRepository(db)
 	authService := auth.NewService(userRepo, firebaseClient)
 	requireAuth := auth.Middleware(authService)
