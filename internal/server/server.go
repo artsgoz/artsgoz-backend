@@ -13,16 +13,15 @@ func New(mode string, allowedOrigins ...string) *gin.Engine {
 	gin.SetMode(mode)
 	engine := gin.New()
 	registerMiddleware(engine, allowedOrigins)
-
-	engine.GET("/healthz", func(c *gin.Context) {
+	engine.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
 
 	return engine
 }
 
-func RegisterHealthz(engine *gin.Engine, check func(ctx context.Context) error) {
-	engine.GET("/healthz", func(c *gin.Context) {
+func RegisterReadiness(engine *gin.Engine, check func(ctx context.Context) error) {
+	engine.GET("/ready", func(c *gin.Context) {
 		if check == nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
 			return
