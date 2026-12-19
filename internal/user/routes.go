@@ -3,50 +3,24 @@ package user
 import (
 	"net/http"
 
-	"firebase.google.com/go/v4/auth"
+	"github.com/artsgoz/artsgoz-backend/internal/server"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
-func Register(router *gin.RouterGroup, db *gorm.DB, firebaseAuth *auth.Client) {
-	// Initialize Repository (PostgreSQL)
-	userRepo := NewUserRepository(db)
-
-	// Initialize Services
-	loginService := NewLoginService(userRepo, firebaseAuth)
-	registerService := NewRegisterService(userRepo, firebaseAuth)
-	adminService := NewAdminService(userRepo)
-
-	// Initialize Handlers
-	authHandler := NewAuthHandler(loginService, registerService)
-	adminHandler := NewAdminHandler(adminService)
-
-	// Register Routes
-	RegisterRoutes(router, authHandler, adminHandler, firebaseAuth, db)
+func Register(router *gin.RouterGroup, db *gorm.DB, requireAuth gin.HandlerFunc) {
+	repository := NewUserRepository(db)
+	handler := NewAdminHandler(NewAdminService(repository))
+	RegisterAdminRoutes(router, handler, requireAuth, db)
 }
 
-func RegisterRoutes(
-	router *gin.RouterGroup,
-	authHandler *AuthHandler,
-	adminHandler *AdminHandler,
-	firebaseAuth *auth.Client,
-	db *gorm.DB,
-) {
-	// 1. Auth routes
-	authGroup := router.Group("/auth")
-	authGroup.POST("/login", authHandler.Login)
-	authGroup.POST("/logout", authHandler.Logout)
+func RegisterRoutes(router *gin.RouterGroup, adminHandler *AdminHandler, requireAuth gin.HandlerFunc) {
+	RegisterAdminRoutes(router, adminHandler, requireAuth, nil)
+}
 
-	// Keep existing root-level auth endpoints for backward compatibility
-	router.POST("/register", authHandler.Register)
-	router.POST("/login", authHandler.Login)
-
-	// 2. Protected routes (requires login)
-	protected := router.Group("", AuthMiddleware(firebaseAuth))
-	protected.GET("/me", authHandler.Me)
-
-	// 3. Admin-only routes (requires role = "admin")
-	adminGroup := router.Group("/admin", AuthMiddleware(firebaseAuth), RequireRole(db, "admin"))
+func RegisterAdminRoutes(router *gin.RouterGroup, adminHandler *AdminHandler, requireAuth gin.HandlerFunc, _ *gorm.DB) {
+	// Admin backoffice group
+	adminGroup := router.Group("/admin", requireAuth)
 	adminGroup.GET("/dashboard", func(c *gin.Context) {
 		role, _ := c.Get("role")
 		c.JSON(http.StatusOK, gin.H{
@@ -54,8 +28,29 @@ func RegisterRoutes(
 			"role":    role,
 		})
 	})
-	adminGroup.GET("/users", adminHandler.GetAllUsers)
-	adminGroup.PUT("/users/:uid/role", adminHandler.UpdateUserRole)
+	adminGroup.GET("/users", server.RequireRoles(server.RoleEditor, server.RoleStaff, server.RoleSuperAdmin, server.RoleAdmin), adminHandler.GetAllUsers)
+	adminGroup.PUT("/users/:id/role", server.RequireRoles(server.RoleSuperAdmin, server.RoleAdmin), adminHandler.UpdateUserRole)
 	adminGroup.GET("/me", adminHandler.GetProfile)
 	adminGroup.PUT("/me", adminHandler.UpdateProfile)
+	adminGroup.PUT("/me/password", adminHandler.ChangePassword)
+	adminGroup.POST("/me/avatar", adminHandler.UploadAvatar)
+	adminGroup.POST("/avatar", adminHandler.UploadAvatar)
+
+	// User routes and aliases for personal profile
+	userGroup := router.Group("/user", requireAuth)
+	{
+		userGroup.GET("/me", adminHandler.GetProfile)
+		userGroup.PUT("/me", adminHandler.UpdateProfile)
+		userGroup.PUT("/password", adminHandler.ChangePassword)
+		userGroup.POST("/avatar", adminHandler.UploadAvatar)
+		userGroup.GET("/pdpa", adminHandler.GetPDPA)
+		userGroup.POST("/pdpa", adminHandler.RecordPDPA)
+	}
+
+	// Direct user profile aliases (GET /me is registered by auth.Register)
+	router.PUT("/me", requireAuth, adminHandler.UpdateProfile)
+	router.PUT("/me/password", requireAuth, adminHandler.ChangePassword)
+	router.POST("/me/avatar", requireAuth, adminHandler.UploadAvatar)
+	router.GET("/me/pdpa", requireAuth, adminHandler.GetPDPA)
+	router.POST("/me/pdpa", requireAuth, adminHandler.RecordPDPA)
 }

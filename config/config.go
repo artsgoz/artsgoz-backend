@@ -12,7 +12,7 @@ import (
 
 func Load() error {
 	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("config: load env: %w", err)
+		return fmt.Errorf("config: cannot load .env; check file syntax and permissions")
 	}
 	return nil
 }
@@ -28,4 +28,19 @@ func DatabaseURL() string {
 		RawQuery: url.Values{"sslmode": {os.Getenv("DB_SSL_MODE")}}.Encode(),
 	}
 	return u.String()
+}
+
+func FirebaseCredentialsPath() string {
+	path := os.Getenv("FIREBASE_CREDENTIALS")
+	if path == "" {
+		return "firebase-service-account.json"
+	}
+	return path
+}
+
+func FirebaseProjectID() string {
+	if project := os.Getenv("FIREBASE_PROJECT_ID"); project != "" {
+		return project
+	}
+	return os.Getenv("GCP_PROJECT_ID")
 }
