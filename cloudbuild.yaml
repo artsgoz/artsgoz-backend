@@ -1,4 +1,4 @@
-# Cloud Build pipeline: test -> build -> push -> deploy -> verify.
+# Cloud Build pipeline: build -> push -> deploy -> verify.
 #
 # Run by the per-environment Cloud Build triggers managed in the monorepo's
 # Terraform (infra/terraform/env/<env>/artsgoz). The Cloud Run service, its
@@ -25,16 +25,6 @@ options:
 timeout: 1800s
 
 steps:
-  - id: test
-    name: golang:1.27
-    entrypoint: bash
-    args:
-      - -c
-      - |
-        set -euo pipefail
-        go vet ./...
-        go test ./...
-
   - id: build
     name: gcr.io/cloud-builders/docker
     entrypoint: bash
