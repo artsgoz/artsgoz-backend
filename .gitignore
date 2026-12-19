@@ -30,3 +30,6 @@ env.yaml
 *-service-account*.json
 firebase-service-account*.json
 application_default_credentials.json
+
+# Misc
+tmp/
