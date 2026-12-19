@@ -107,3 +107,25 @@ func TestDotEnvErrorsDoNotExposeSecrets(t *testing.T) {
 		t.Fatal("dotenv error exposed secret")
 	}
 }
+
+func TestDatabasePoolConfiguration(t *testing.T) {
+	t.Setenv("DB_HOST", "localhost")
+	t.Setenv("DB_USER", "test")
+	t.Setenv("DB_NAME", "test")
+	t.Setenv("PORT", "3000")
+	t.Setenv("GIN_MODE", "test")
+	t.Setenv("DB_MAX_OPEN_CONNS", "5")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.DBMaxOpenConns != 5 {
+		t.Fatalf("DBMaxOpenConns = %d, want 5", cfg.DBMaxOpenConns)
+	}
+
+	t.Setenv("DB_MAX_OPEN_CONNS", "0")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() accepted DB_MAX_OPEN_CONNS=0")
+	}
+}

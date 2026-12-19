@@ -1,0 +1,90 @@
+# Cloud Build pipeline: test -> build -> push -> deploy -> verify.
+#
+# Run by the per-environment Cloud Build triggers managed in the monorepo's
+# Terraform (infra/terraform/env/<env>/artsgoz). The Cloud Run service, its
+# service account, secrets and environment variables are owned by Terraform;
+# this pipeline only rolls out a new image. Database migrations are not run
+# here: apply them separately (go run ./cmd/migrate up) before deploying code that needs them.
+#
+# Manual run (from the repo root):
+#   gcloud builds submit --project=artsgoz-artsgoz-web-develop \
+#     --substitutions=SHORT_SHA=$(git rev-parse --short HEAD),BRANCH_NAME=$(git branch --show-current)
+
+substitutions:
+  _REGION: asia-southeast1
+  _AR_REPOSITORY: artsgoz
+  _IMAGE_NAME: artsgoz-backend
+  _SERVICE: artsgoz-backend
+  _IMAGE: ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPOSITORY}/${_IMAGE_NAME}
+
+options:
+  dynamicSubstitutions: true
+  # Required when the trigger runs as a user-managed service account.
+  logging: CLOUD_LOGGING_ONLY
+
+timeout: 1800s
+
+steps:
+  - id: test
+    name: golang:1.27
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        go vet ./...
+        go test ./...
+
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        docker build \
+          -t "${_IMAGE}:${SHORT_SHA}" \
+          -t "${_IMAGE}:${BRANCH_NAME}" \
+          .
+
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args: [push, --all-tags, "${_IMAGE}"]
+
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        gcloud run deploy "${_SERVICE}" \
+          --region="${_REGION}" \
+          --image="${_IMAGE}:${SHORT_SHA}" \
+          --quiet
+
+  # /ready returns 200 only when the database is reachable.
+  - id: verify
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        url="$(gcloud run services describe "${_SERVICE}" --region="${_REGION}" --format='value(status.url)')"
+        for attempt in 1 2 3 4 5 6; do
+          if curl -fsS --max-time 10 "${url}/ready"; then
+            echo
+            echo "ready: ${url}"
+            exit 0
+          fi
+          echo "attempt ${attempt}: ${url}/ready not ready yet"
+          sleep 10
+        done
+        echo "service did not become ready; roll back with:" >&2
+        echo "  gcloud run services update-traffic ${_SERVICE} --region=${_REGION} --to-revisions=<previous-revision>=100" >&2
+        exit 1
+
+images:
+  - ${_IMAGE}:${SHORT_SHA}
+  - ${_IMAGE}:${BRANCH_NAME}

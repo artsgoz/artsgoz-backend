@@ -3,28 +3,31 @@ package user
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/artsgoz/artsgoz-backend/internal/media"
 	"github.com/gin-gonic/gin"
 )
 
+const maxAvatarSize = 5 * 1024 * 1024
+
 type AdminHandler struct {
 	adminService AdminService
-	uploadDir    string
+	storage      media.StorageProvider
 }
 
-func NewAdminHandler(u AdminService, uploadDir ...string) *AdminHandler {
-	dir := "uploads"
-	if len(uploadDir) > 0 && strings.TrimSpace(uploadDir[0]) != "" {
-		dir = strings.TrimSpace(uploadDir[0])
+func NewAdminHandler(u AdminService, storage ...media.StorageProvider) *AdminHandler {
+	var provider media.StorageProvider = media.NewLocalStorageProvider("uploads", "/uploads")
+	if len(storage) > 0 && storage[0] != nil {
+		provider = storage[0]
 	}
 	return &AdminHandler{
 		adminService: u,
-		uploadDir:    dir,
+		storage:      provider,
 	}
 }
 
@@ -261,7 +264,7 @@ func (h *AdminHandler) UploadAvatar(c *gin.Context) {
 	}
 
 	// Validate size (max 5MB)
-	if file.Size > 5*1024*1024 {
+	if file.Size > maxAvatarSize {
 		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "file size exceeds 5MB limit")
 		return
 	}
@@ -273,21 +276,33 @@ func (h *AdminHandler) UploadAvatar(c *gin.Context) {
 		return
 	}
 
-	uploadDir := filepath.Join(h.uploadDir, "avatars")
-	if err := os.MkdirAll(uploadDir, 0755); err != nil {
-		writeUserError(c, http.StatusInternalServerError, "INTERNAL_SERVER_ERROR", "failed to create upload directory")
+	src, err := file.Open()
+	if err != nil {
+		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "cannot read avatar file")
+		return
+	}
+	defer src.Close()
+	data, err := io.ReadAll(io.LimitReader(src, maxAvatarSize+1))
+	if err != nil {
+		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "cannot read avatar file")
+		return
+	}
+	if len(data) == 0 || len(data) > maxAvatarSize {
+		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "avatar file must be between 1 byte and 5MB")
+		return
+	}
+	contentType := http.DetectContentType(data)
+	if !strings.HasPrefix(contentType, "image/") {
+		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "avatar file is not an image")
 		return
 	}
 
 	filename := fmt.Sprintf("%s_%d%s", userID, time.Now().UnixNano(), ext)
-	dst := filepath.Join(uploadDir, filename)
-
-	if err := c.SaveUploadedFile(file, dst); err != nil {
+	avatarURL, err := h.storage.Upload(c.Request.Context(), "avatars/"+filename, data, contentType)
+	if err != nil {
 		writeUserError(c, http.StatusInternalServerError, "INTERNAL_SERVER_ERROR", "failed to save avatar")
 		return
 	}
-
-	avatarURL := fmt.Sprintf("/uploads/avatars/%s", filename)
 
 	// Update user's avatar_url in database
 	if _, err := h.adminService.UpdateProfile(c.Request.Context(), userID, UpdateProfileRequest{AvatarURL: avatarURL}); err != nil {

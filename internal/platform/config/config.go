@@ -20,6 +20,7 @@ type Config struct {
 	DBPassword          string
 	DBName              string
 	DBSSLMode           string
+	DBMaxOpenConns      int
 	StartupTimeout      time.Duration
 	UploadDir           string
 	UploadBaseURL       string
@@ -59,6 +60,11 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg.CORSAllowedOrigins = origins
+	maxOpenConns, err := positiveIntEnv("DB_MAX_OPEN_CONNS", 25)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.DBMaxOpenConns = maxOpenConns
 	if cfg.DBHost == "" || cfg.DBUser == "" || cfg.DBName == "" {
 		return Config{}, fmt.Errorf("config: DB_HOST, DB_USER, and DB_NAME are required")
 	}
@@ -86,6 +92,18 @@ func validateGinMode(mode string) error {
 	default:
 		return fmt.Errorf("config: GIN_MODE must be debug, release, or test")
 	}
+}
+
+func positiveIntEnv(key string, fallback int) (int, error) {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return fallback, nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 1 {
+		return 0, fmt.Errorf("config: %s must be a positive integer", key)
+	}
+	return value, nil
 }
 
 func envOrDefault(key, fallback string) string {
