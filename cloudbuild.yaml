@@ -4,7 +4,7 @@
 # Terraform (infra/terraform/env/<env>/artsgoz). The Cloud Run service, its
 # service account, secrets and environment variables are owned by Terraform;
 # this pipeline only rolls out a new image. Database migrations are not run
-# here: apply them separately (./migrate up) before deploying code that needs them.
+# here: apply them separately (go run ./cmd/migrate up) before deploying code that needs them.
 #
 # Manual run (from the repo root):
 #   gcloud builds submit --project=artsgoz-artsgoz-web-develop \
@@ -42,10 +42,7 @@ steps:
       - -c
       - |
         set -euo pipefail
-        # Reuse layers from the last image built for this branch when it exists.
-        docker pull "${_IMAGE}:${BRANCH_NAME}" || true
         docker build \
-          --cache-from "${_IMAGE}:${BRANCH_NAME}" \
           -t "${_IMAGE}:${SHORT_SHA}" \
           -t "${_IMAGE}:${BRANCH_NAME}" \
           .

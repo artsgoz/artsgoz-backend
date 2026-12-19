@@ -7,8 +7,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /app/main ./cmd \
-    && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /app/migrate ./cmd/migrate
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /app/main ./cmd
 
 FROM alpine:3.22
 RUN apk add --no-cache ca-certificates \
@@ -19,8 +18,6 @@ RUN apk add --no-cache ca-certificates \
 WORKDIR /app
 
 COPY --from=builder /app/main ./main
-COPY --from=builder /app/migrate ./migrate
-COPY --from=builder /app/migrations ./migrations
 
 USER app
 CMD ["./main"]
