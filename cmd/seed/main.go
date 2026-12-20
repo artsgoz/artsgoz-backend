@@ -1,17 +1,21 @@
-// Seed runner for artsgoz-backend Phase 1 mock data.
+// Seed runner for artsgoz-backend.
 //
 // Usage:
 //
-//	go run ./cmd/seed
+//	go run ./cmd/seed                  # all seeds (master data + mock data, default)
+//	go run ./cmd/seed -mode=staging    # all seeds (master data + mock data for QA)
+//	go run ./cmd/seed -mode=prod       # master data only (cms_roles + real curricula, no mock data)
 package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"log"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -22,14 +26,43 @@ import (
 )
 
 func main() {
-	if err := run(); err != nil {
+	mode := flag.String("mode", "all", "seed mode: prod (master data only) | staging | all")
+	flag.Parse()
+
+	if err := run(*mode); err != nil {
 		log.Printf("seed failed: %v", err)
 		os.Exit(1)
 	}
-	log.Print("seed complete")
+	log.Printf("seed complete (mode=%s)", *mode)
 }
 
-func run() error {
+func seedFilesForMode(mode string) ([]string, error) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "prod":
+		return []string{
+			filepath.Join("seeds", "cms_roles.sql"),
+			filepath.Join("seeds", "phase1_real_curricula.sql"),
+		}, nil
+	case "", "all", "staging", "dev":
+		return []string{
+			filepath.Join("seeds", "cms_roles.sql"),
+			filepath.Join("seeds", "phase1_m0_m3_mock_data.sql"),
+			filepath.Join("seeds", "phase1_real_curricula.sql"),
+			filepath.Join("seeds", "phase1_m5_internships_mock_data.sql"),
+			filepath.Join("seeds", "phase1_m6_m7_mock_data.sql"),
+			filepath.Join("seeds", "phase1_5_cms_mock_data.sql"),
+		}, nil
+	default:
+		return nil, fmt.Errorf("invalid seed mode %q (expected prod, staging, dev, or all)", mode)
+	}
+}
+
+func run(mode string) error {
+	seedFiles, err := seedFilesForMode(mode)
+	if err != nil {
+		return err
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -52,15 +85,6 @@ func run() error {
 			log.Printf("close database: %v", err)
 		}
 	}()
-
-	seedFiles := []string{
-		filepath.Join("seeds", "cms_roles.sql"),
-		filepath.Join("seeds", "phase1_m0_m3_mock_data.sql"),
-		filepath.Join("seeds", "phase1_real_curricula.sql"),
-		filepath.Join("seeds", "phase1_m5_internships_mock_data.sql"),
-		filepath.Join("seeds", "phase1_m6_m7_mock_data.sql"),
-		filepath.Join("seeds", "phase1_5_cms_mock_data.sql"),
-	}
 
 	seedCtx, cancelSeed := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancelSeed()
