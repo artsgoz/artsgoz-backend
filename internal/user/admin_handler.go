@@ -285,8 +285,15 @@ func (h *AdminHandler) UploadAvatar(c *gin.Context) {
 			writeUserError(c, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "file size exceeds 5MB limit")
 			return
 		}
-		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "avatar file is required")
-		return
+		file, err = c.FormFile("file")
+		if err != nil {
+			if errors.As(err, &maxBytesErr) {
+				writeUserError(c, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "file size exceeds 5MB limit")
+				return
+			}
+			writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "avatar file is required")
+			return
+		}
 	}
 
 	// Validate size (max 5MB)

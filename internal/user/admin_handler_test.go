@@ -282,7 +282,7 @@ func TestUserRoutes_ProfilePDPAAndValidation(t *testing.T) {
 func TestUserRoutes_UploadAvatarHardening(t *testing.T) {
 	router, _, storage := setupUserTestRouter(t)
 
-	// 1. Valid PNG upload -> 200
+	// 1. Valid PNG upload via "avatar" field -> 200
 	pngBuf, ct := makeMultipartAvatar(t, "me.png", makeValidPNG(t))
 	reqOk, _ := http.NewRequest(http.MethodPost, "/api/v1/user/avatar", pngBuf)
 	reqOk.Header.Set("Content-Type", ct)
@@ -295,6 +295,25 @@ func TestUserRoutes_UploadAvatarHardening(t *testing.T) {
 	}
 	if storage.lastContentType != "image/png" {
 		t.Fatalf("expected image/png uploaded to storage, got %q", storage.lastContentType)
+	}
+
+	// 1b. Valid PNG upload via "file" fallback field (used by AccountSettingsPage) -> 200
+	var fileBuf bytes.Buffer
+	fw := multipart.NewWriter(&fileBuf)
+	fp, err := fw.CreateFormFile("file", "profile.png")
+	if err != nil {
+		t.Fatalf("create form file: %v", err)
+	}
+	_, _ = fp.Write(makeValidPNG(t))
+	_ = fw.Close()
+	reqFile, _ := http.NewRequest(http.MethodPost, "/api/v1/me/avatar", &fileBuf)
+	reqFile.Header.Set("Content-Type", fw.FormDataContentType())
+	reqFile.Header.Set("X-User-ID", "u-member")
+	reqFile.Header.Set("X-User-Role", "member")
+	recFile := httptest.NewRecorder()
+	router.ServeHTTP(recFile, reqFile)
+	if recFile.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid PNG upload via 'file' field, got %d: %s", recFile.Code, recFile.Body.String())
 	}
 
 	// 2. Spoofed HTML file disguised as .jpg -> 400
