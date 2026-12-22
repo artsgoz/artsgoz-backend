@@ -13,7 +13,17 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const maxAvatarSize = 5 * 1024 * 1024
+const (
+	maxAvatarSize     = 5 * 1024 * 1024
+	maxAvatarBodySize = maxAvatarSize + 1024*1024 // allow 1MB multipart overhead
+)
+
+var allowedAvatarMIMEs = map[string]bool{
+	"image/jpeg": true,
+	"image/png":  true,
+	"image/webp": true,
+	"image/gif":  true,
+}
 
 type AdminHandler struct {
 	adminService AdminService
@@ -79,6 +89,15 @@ func (h *AdminHandler) UpdateUserRole(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "invalid request body")
 		return
+	}
+
+	// Prevent privilege escalation: only superadmin may assign the superadmin role.
+	if strings.EqualFold(strings.TrimSpace(req.Role), "superadmin") {
+		callerRole := strings.ToLower(strings.TrimSpace(c.GetString("user_role")))
+		if callerRole != "superadmin" {
+			writeUserError(c, http.StatusForbidden, "FORBIDDEN", "only superadmin can assign the superadmin role")
+			return
+		}
 	}
 
 	if err := h.adminService.UpdateUserRole(id, req.Role); err != nil {
@@ -257,8 +276,15 @@ func (h *AdminHandler) UploadAvatar(c *gin.Context) {
 		return
 	}
 
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAvatarBodySize)
+
 	file, err := c.FormFile("avatar")
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeUserError(c, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "file size exceeds 5MB limit")
+			return
+		}
 		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "avatar file is required")
 		return
 	}
@@ -292,8 +318,8 @@ func (h *AdminHandler) UploadAvatar(c *gin.Context) {
 		return
 	}
 	contentType := http.DetectContentType(data)
-	if !strings.HasPrefix(contentType, "image/") {
-		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "avatar file is not an image")
+	if !allowedAvatarMIMEs[contentType] {
+		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "avatar file must be a valid JPEG, PNG, WebP, or GIF image")
 		return
 	}
 
