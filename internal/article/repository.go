@@ -21,6 +21,7 @@ var (
 type ListParams struct {
 	Search         string
 	Status         string
+	Visibility     string
 	Category       string
 	CategoryID     string
 	Author         string
@@ -29,6 +30,7 @@ type ListParams struct {
 	Page           int
 	PageSize       int
 	IncludeDeleted bool
+	OmitContent    bool
 }
 
 type ListResult struct {
@@ -194,6 +196,11 @@ func (r *GormRepository) List(ctx context.Context, params ListParams) (*ListResu
 		}
 	}
 
+	// 2b. Visibility filter
+	if vis := strings.TrimSpace(params.Visibility); vis != "" {
+		query = query.Where("visibility = ?", ParseVisibility(vis))
+	}
+
 	// 3. Category filter (supports name or category_id)
 	cat := strings.TrimSpace(params.CategoryID)
 	if cat == "" {
@@ -235,6 +242,9 @@ func (r *GormRepository) List(ctx context.Context, params ListParams) (*ListResu
 
 	offset := (page - 1) * pageSize
 	query = query.Limit(pageSize).Offset(offset)
+	if params.OmitContent {
+		query = query.Omit("content")
+	}
 
 	var items []Article
 	if err := query.Find(&items).Error; err != nil {
@@ -261,7 +271,10 @@ func (r *GormRepository) List(ctx context.Context, params ListParams) (*ListResu
 
 func (r *GormRepository) IncrementViews(ctx context.Context, id string) error {
 	return r.db.WithContext(ctx).Model(&Article{}).Where("id = ?", id).
-		UpdateColumn("views_count", gorm.Expr("views_count + 1")).Error
+		UpdateColumns(map[string]interface{}{
+			"views_count": gorm.Expr("views_count + 1"),
+			"view_count":  gorm.Expr("view_count + 1"),
+		}).Error
 }
 
 func (r *GormRepository) SlugExists(ctx context.Context, slug string, excludeID string) (bool, error) {

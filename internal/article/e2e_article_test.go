@@ -645,3 +645,148 @@ func TestE2E_TC_RBAC_006_StaffCanCreateUpdateAndPublishArticle(t *testing.T) {
 		t.Fatalf("[TC-RBAC-006] expected updated article in public feed, got %+v", listRes.Data)
 	}
 }
+
+// TC-SEC-001 [Security]: Public/non-CMS users cannot access article activity logs
+func TestE2E_TC_SEC_001_PublicCannotAccessArticleLogs(t *testing.T) {
+	router, svc := setupE2ETestRouter()
+
+	created, err := svc.Create(t.Context(), CreateArticleInput{
+		Title:   "บทความทดสอบ log",
+		Content: "<p>เนื้อหา</p>",
+		Status:  "published",
+		User:    UserContext{ID: "e-1", Name: "Editor", Role: "Editor"},
+	})
+	if err != nil {
+		t.Fatalf("[TC-SEC-001] precondition create failed: %v", err)
+	}
+
+	// 1. Anonymous user -> 403
+	anonReq, _ := http.NewRequest(http.MethodGet, "/api/v1/articles/"+created.ID+"/logs", nil)
+	anonRec := httptest.NewRecorder()
+	router.ServeHTTP(anonRec, anonReq)
+	if anonRec.Code != http.StatusForbidden {
+		t.Fatalf("[TC-SEC-001] expected 403 for anonymous logs request, got %d: %s", anonRec.Code, anonRec.Body.String())
+	}
+
+	// 2. Member role -> 403
+	memReq, _ := http.NewRequest(http.MethodGet, "/api/v1/articles/"+created.ID+"/logs", nil)
+	memReq.Header.Set("X-User-ID", "m-1")
+	memReq.Header.Set("X-User-Role", "member")
+	memRec := httptest.NewRecorder()
+	router.ServeHTTP(memRec, memReq)
+	if memRec.Code != http.StatusForbidden {
+		t.Fatalf("[TC-SEC-001] expected 403 for member logs request, got %d: %s", memRec.Code, memRec.Body.String())
+	}
+
+	// 3. Staff CMS role -> 200
+	staffReq, _ := http.NewRequest(http.MethodGet, "/api/v1/admin/articles/"+created.ID+"/logs", nil)
+	staffReq.Header.Set("X-User-ID", "s-1")
+	staffReq.Header.Set("X-User-Role", "staff")
+	staffRec := httptest.NewRecorder()
+	router.ServeHTTP(staffRec, staffReq)
+	if staffRec.Code != http.StatusOK {
+		t.Fatalf("[TC-SEC-001] expected 200 for staff logs request, got %d: %s", staffRec.Code, staffRec.Body.String())
+	}
+}
+
+// TC-SEC-002 [Security]: Public endpoints hide private published articles and omit heavy HTML content on list
+func TestE2E_TC_SEC_002_PublicHidesPrivateArticlesAndOmitsListContent(t *testing.T) {
+	router, svc := setupE2ETestRouter()
+
+	pubArticle, err := svc.Create(t.Context(), CreateArticleInput{
+		Title:      "บทความสาธารณะ",
+		Content:    "<p>เนื้อหาสาธารณะยาวมาก</p>",
+		Status:     "published",
+		Visibility: "public",
+	})
+	if err != nil {
+		t.Fatalf("[TC-SEC-002] create public failed: %v", err)
+	}
+	privArticle, err := svc.Create(t.Context(), CreateArticleInput{
+		Title:      "บทความส่วนตัว",
+		Content:    "<p>เนื้อหาส่วนตัว</p>",
+		Status:     "published",
+		Visibility: "private",
+	})
+	if err != nil {
+		t.Fatalf("[TC-SEC-002] create private failed: %v", err)
+	}
+
+	// Public GET private article -> 404
+	privReq, _ := http.NewRequest(http.MethodGet, "/api/v1/articles/"+privArticle.Slug, nil)
+	privRec := httptest.NewRecorder()
+	router.ServeHTTP(privRec, privReq)
+	if privRec.Code != http.StatusNotFound {
+		t.Fatalf("[TC-SEC-002] expected 404 for private article, got %d", privRec.Code)
+	}
+
+	// Public List -> returns only public article and omits content by default
+	listReq, _ := http.NewRequest(http.MethodGet, "/api/v1/articles", nil)
+	listRec := httptest.NewRecorder()
+	router.ServeHTTP(listRec, listReq)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("[TC-SEC-002] expected 200 for public list, got %d", listRec.Code)
+	}
+	var listRes struct {
+		Data []Article `json:"data"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listRes); err != nil {
+		t.Fatalf("[TC-SEC-002] unmarshal list: %v", err)
+	}
+	if len(listRes.Data) != 1 || listRes.Data[0].ID != pubArticle.ID {
+		t.Fatalf("[TC-SEC-002] expected only public article in feed, got %+v", listRes.Data)
+	}
+	if listRes.Data[0].Content != "" {
+		t.Errorf("[TC-SEC-002] expected public list to omit content by default, got %q", listRes.Data[0].Content)
+	}
+
+	// Public Detail -> still includes full content
+	detailReq, _ := http.NewRequest(http.MethodGet, "/api/v1/articles/"+pubArticle.Slug, nil)
+	detailRec := httptest.NewRecorder()
+	router.ServeHTTP(detailRec, detailReq)
+	if detailRec.Code != http.StatusOK {
+		t.Fatalf("[TC-SEC-002] expected 200 for public detail, got %d", detailRec.Code)
+	}
+	var detail Article
+	if err := json.Unmarshal(detailRec.Body.Bytes(), &detail); err != nil {
+		t.Fatalf("[TC-SEC-002] unmarshal detail: %v", err)
+	}
+	if detail.Content != "<p>เนื้อหาสาธารณะยาวมาก</p>" {
+		t.Errorf("[TC-SEC-002] expected full content on detail endpoint, got %q", detail.Content)
+	}
+}
+
+// TC-SEC-003 [Security]: Creating/updating article sanitizes XSS payloads in content
+func TestE2E_TC_SEC_003_ArticleContentSanitizesXSS(t *testing.T) {
+	router, _ := setupE2ETestRouter()
+
+	payload := map[string]interface{}{
+		"title":   "บทความทดสอบความปลอดภัย",
+		"content": `<p>ข้อความปกติ</p><script>alert("xss")</script><img src="https://cdn.artsgoz.com/a.webp" onerror="alert(1)">`,
+		"status":  "published",
+	}
+	body, _ := json.Marshal(payload)
+	req, _ := http.NewRequest(http.MethodPost, "/api/v1/admin/articles", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-User-ID", "admin-1")
+	req.Header.Set("X-User-Role", "admin")
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("[TC-SEC-003] expected 201 Created, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var env struct {
+		Data Article `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("[TC-SEC-003] unmarshal create: %v", err)
+	}
+	if bytes.Contains([]byte(env.Data.Content), []byte("<script")) || bytes.Contains([]byte(env.Data.Content), []byte("onerror")) {
+		t.Fatalf("[TC-SEC-003] expected XSS payloads stripped, got %q", env.Data.Content)
+	}
+	if !bytes.Contains([]byte(env.Data.Content), []byte("<p>ข้อความปกติ</p>")) {
+		t.Fatalf("[TC-SEC-003] expected safe HTML preserved, got %q", env.Data.Content)
+	}
+}

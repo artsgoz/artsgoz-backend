@@ -152,6 +152,12 @@ func (r *articleRepoStub) List(_ context.Context, params ListParams) (*ListResul
 			}
 		}
 
+		if params.Visibility != "" {
+			if a.Visibility != ParseVisibility(params.Visibility) {
+				continue
+			}
+		}
+
 		if params.Category != "" && params.Category != "all" && params.Category != "ทั้งหมด" {
 			if !strings.EqualFold(a.Category, params.Category) {
 				continue
@@ -164,7 +170,11 @@ func (r *articleRepoStub) List(_ context.Context, params ListParams) (*ListResul
 			}
 		}
 
-		matched = append(matched, *a)
+		item := *a
+		if params.OmitContent {
+			item.Content = ""
+		}
+		matched = append(matched, item)
 	}
 
 	return &ListResult{

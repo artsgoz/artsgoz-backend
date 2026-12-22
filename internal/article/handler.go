@@ -262,7 +262,7 @@ func (h *Handler) Get(c *gin.Context) {
 	userCtx := getUserContext(c)
 	isCMS := userCtx.Role != "" && isCMSRole(userCtx.Role)
 	if !isAdminRoute && !isCMS {
-		if item.Status != StatusPublished {
+		if item.Status != StatusPublished || item.Visibility == VisibilityPrivate {
 			writeError(c, http.StatusNotFound, "not_found", "article not found")
 			return
 		}
@@ -496,13 +496,18 @@ func (h *Handler) List(c *gin.Context) {
 	isCMS := userCtx.Role != "" && isCMSRole(userCtx.Role)
 
 	requestedStatus := c.Query("status")
+	requestedVisibility := ""
+	omitContent := false
 	if !isAdminRoute && !isCMS {
 		requestedStatus = string(StatusPublished)
+		requestedVisibility = string(VisibilityPublic)
+		omitContent = c.Query("include_content") != "true"
 	}
 
 	params := ListParams{
 		Search:         search,
 		Status:         requestedStatus,
+		Visibility:     requestedVisibility,
 		Category:       c.Query("category"),
 		CategoryID:     c.Query("category_id"),
 		Author:         c.Query("author"),
@@ -511,6 +516,7 @@ func (h *Handler) List(c *gin.Context) {
 		Page:           page,
 		PageSize:       pageSize,
 		IncludeDeleted: includeDeleted,
+		OmitContent:    omitContent,
 	}
 
 	result, err := h.service.List(c.Request.Context(), params)
@@ -552,6 +558,12 @@ func (h *Handler) IncrementViews(c *gin.Context) {
 
 // ListActivityLogs handles GET /api/v1/admin/articles/:id/logs
 func (h *Handler) ListActivityLogs(c *gin.Context) {
+	userCtx := getUserContext(c)
+	if userCtx.Role == "" || !isCMSRole(userCtx.Role) {
+		writeError(c, http.StatusForbidden, "forbidden", "forbidden: cms access required")
+		return
+	}
+
 	id := c.Param("id")
 	logs, err := h.service.ListActivityLogs(c.Request.Context(), id)
 	if err != nil {

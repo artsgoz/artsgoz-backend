@@ -133,7 +133,7 @@ func (s *Service) Create(ctx context.Context, input CreateArticleInput) (*Articl
 		return nil, ErrInvalidTitle
 	}
 
-	content := strings.TrimSpace(input.Content)
+	content := SanitizeHTML(input.Content)
 	if content == "" {
 		return nil, ErrInvalidContent
 	}
@@ -330,7 +330,7 @@ func (s *Service) Update(ctx context.Context, id string, input UpdateArticleInpu
 	}
 
 	if input.Content != nil {
-		content := strings.TrimSpace(*input.Content)
+		content := SanitizeHTML(*input.Content)
 		if content == "" {
 			return nil, ErrInvalidContent
 		}

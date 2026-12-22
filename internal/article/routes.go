@@ -13,7 +13,7 @@ func RegisterRoutes(router *gin.RouterGroup, handler *Handler, middleware ...gin
 		articles.DELETE("/:id", append(middleware, handler.Delete)...)
 		articles.PATCH("/:id/status", append(middleware, handler.UpdateStatus)...)
 		articles.POST("/:id/views", handler.IncrementViews)
-		articles.GET("/:id/logs", handler.ListActivityLogs)
+		articles.GET("/:id/logs", append(middleware, handler.ListActivityLogs)...)
 	}
 
 	// Public categories
