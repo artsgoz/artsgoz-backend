@@ -170,17 +170,22 @@ func RegisterRoutesWithStorage(engine *gin.Engine, db *gorm.DB, firebaseClient a
 	communityHandler := community.NewHandler(community.NewService(community.NewGormRepository(db)), db)
 	contactRateLimit := server.RateLimit(5, 10*time.Minute)
 	reviewRateLimit := server.RateLimit(5, 10*time.Minute)
+	commentRateLimit := server.RateLimit(10, 10*time.Minute)
 	adminRoles := server.RequireRoles(server.RoleEditor, server.RoleStaff, server.RoleSuperAdmin, server.RoleAdmin)
+	cmsRoles := server.RequireRoles(server.RoleWriter, server.RoleStaff, server.RoleEditor, server.RoleSuperAdmin, server.RoleAdmin)
 	mediaHandler := media.NewHandler(media.NewService(storage))
 	for _, prefix := range []string{"/api", "/api/v1"} {
 		api := engine.Group(prefix)
 		auth.Register(api, authService)
 		user.RegisterRoutes(api, userHandler, requireAuth)
-		article.RegisterRoutes(api, articleHandler, requireAuth, server.RequireRoles(server.RoleWriter, server.RoleStaff, server.RoleEditor, server.RoleSuperAdmin, server.RoleAdmin))
-		media.RegisterRoutes(api.Group("", requireAuth), mediaHandler)
-		activity.RegisterRoutes(api.Group("", requireAuth), activityHandler)
-		comment.RegisterRoutes(api, commentHandler)
-		dashboard.RegisterRoutes(api, dashboardHandler, false)
+		article.RegisterRoutes(api, articleHandler, requireAuth, cmsRoles)
+		media.RegisterRoutes(api.Group("", requireAuth, cmsRoles), mediaHandler)
+		activity.RegisterRoutes(api.Group("", requireAuth, adminRoles), activityHandler)
+		comment.RegisterRoutes(api, commentHandler, comment.RouteOptions{
+			AdminMiddlewares: []gin.HandlerFunc{requireAuth, adminRoles},
+			CreateRateLimit:  commentRateLimit,
+		})
+		dashboard.RegisterRoutes(api.Group("", requireAuth, adminRoles), dashboardHandler, false)
 		admin := api.Group("/admin", requireAuth, adminRoles)
 		dashboard.RegisterAdminRoutes(admin, dashboardHandler)
 		audit.RegisterAdminRoutes(admin, auditHandler)

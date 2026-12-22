@@ -53,6 +53,8 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 			"/admin/professors", "/admin/internships", "/admin/reviews", "/admin/dashboard/stats",
 			"/admin/documents", "/admin/clubs", "/admin/audit-logs", "/admin/goz-overview",
 			"/admin/banners", "/admin/events", "/admin/about",
+			"/dashboard/overview", "/dashboard/traffic", "/dashboard/categories", "/dashboard/export",
+			"/activities",
 			"/user/pdpa", "/credit-tracking/profile", "/credit-tracking/subjects", "/internships/bookmarks", "/documents/bookmarks",
 		} {
 			request := httptest.NewRequest(http.MethodGet, prefix+path, nil)
@@ -61,6 +63,20 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 			engine.ServeHTTP(response, request)
 			if response.Code != http.StatusUnauthorized {
 				t.Errorf("unauthenticated %s: %d", path, response.Code)
+			}
+		}
+		for _, tc := range []struct{ method, path string }{
+			{http.MethodDelete, "/comments/123"},
+			{http.MethodPost, "/dashboard/traffic/record"},
+			{http.MethodPost, "/activities"},
+			{http.MethodPost, "/admin/media/upload"},
+			{http.MethodPost, "/upload/image"},
+		} {
+			request := httptest.NewRequest(tc.method, prefix+tc.path, nil)
+			response := httptest.NewRecorder()
+			engine.ServeHTTP(response, request)
+			if response.Code != http.StatusUnauthorized {
+				t.Errorf("unauthenticated %s %s: %d", tc.method, prefix+tc.path, response.Code)
 			}
 		}
 	}
