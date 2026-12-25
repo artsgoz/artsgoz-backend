@@ -54,6 +54,7 @@ type CreateArticleInput struct {
 	MetaDescription    string         `json:"meta_description"`
 	SEOMetaDescription string         `json:"seo_meta_description"`
 	References         []string       `json:"references"`
+	Footnotes          []string       `json:"footnotes"`
 	User               UserContext    `json:"-"`
 }
 
@@ -86,6 +87,7 @@ type UpdateArticleInput struct {
 	MetaDescription    *string        `json:"meta_description"`
 	SEOMetaDescription *string        `json:"seo_meta_description"`
 	References         []string       `json:"references"`
+	Footnotes          []string       `json:"footnotes"`
 	User               UserContext    `json:"-"`
 }
 
@@ -218,6 +220,10 @@ func (s *Service) Create(ctx context.Context, input CreateArticleInput) (*Articl
 	if references == nil {
 		references = []string{}
 	}
+	footnotes := input.Footnotes
+	if footnotes == nil {
+		footnotes = []string{}
+	}
 
 	// Resolve meta description
 	metaDesc := strings.TrimSpace(input.MetaDescription)
@@ -263,6 +269,7 @@ func (s *Service) Create(ctx context.Context, input CreateArticleInput) (*Articl
 		SEOMetaDescription: metaDesc,
 		ViewsCount:         0,
 		References:         references,
+		Footnotes:          footnotes,
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}
@@ -447,6 +454,9 @@ func (s *Service) Update(ctx context.Context, id string, input UpdateArticleInpu
 
 	if input.References != nil {
 		item.References = input.References
+	}
+	if input.Footnotes != nil {
+		item.Footnotes = input.Footnotes
 	}
 
 	if input.Status != nil {

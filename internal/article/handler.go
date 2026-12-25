@@ -58,6 +58,7 @@ type createArticleRequest struct {
 	MetaDescription    string      `json:"meta_description"`
 	SEOMetaDescription string      `json:"seo_meta_description"`
 	References         []string    `json:"references"`
+	Footnotes          []string    `json:"footnotes"`
 }
 
 type updateArticleRequest struct {
@@ -87,6 +88,7 @@ type updateArticleRequest struct {
 	MetaDescription    *string     `json:"meta_description"`
 	SEOMetaDescription *string     `json:"seo_meta_description"`
 	References         []string    `json:"references"`
+	Footnotes          []string    `json:"footnotes"`
 }
 
 func parseCategories(raw interface{}) ([]string, []CategoryItem, error) {
@@ -213,6 +215,7 @@ func (h *Handler) Create(c *gin.Context) {
 		MetaDescription:    req.MetaDescription,
 		SEOMetaDescription: req.SEOMetaDescription,
 		References:         req.References,
+		Footnotes:          req.Footnotes,
 		User:               userCtx,
 	})
 	if err != nil {
@@ -352,6 +355,7 @@ func (h *Handler) Update(c *gin.Context) {
 		MetaDescription:    req.MetaDescription,
 		SEOMetaDescription: req.SEOMetaDescription,
 		References:         req.References,
+		Footnotes:          req.Footnotes,
 		User:               userCtx,
 	})
 	if err != nil {
