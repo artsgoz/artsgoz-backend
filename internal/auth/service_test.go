@@ -230,7 +230,8 @@ func TestGoogleStudentEmailPolicy(t *testing.T) {
 		{"staff Google", "person@chula.ac.th", "google.com", true, false},
 		{"suffix spoof", "person@student.chula.ac.th.evil.test", "google.com", true, false},
 		{"unverified Google", "person@student.chula.ac.th", "google.com", false, false},
-		{"normal password", "person@gmail.com", "password", false, true},
+		{"student password", "student@student.chula.ac.th", "password", false, true},
+		{"non-CU self-register password", "person@gmail.com", "password", false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -252,6 +253,30 @@ func TestGoogleStudentEmailPolicy(t *testing.T) {
 				}
 			}
 		})
+	}
+	// Pre-provisioned admin/staff accounts can still sign in with password regardless of domain.
+	adminRepo := newMockUserRepository()
+	adminRepo.CreateUser(context.Background(), &user.User{
+		ID:       "admin-1",
+		Username: "test-admin",
+		Email:    "test-admin@artsgoz.com",
+		Role:     "superadmin",
+	})
+	adminSvc := auth.NewService(adminRepo, clientFor(firebaseToken("admin-fb-uid", "test-admin@artsgoz.com", "password", true)))
+	if res, err := adminSvc.FirebaseLogin(context.Background(), auth.FirebaseLoginRequest{IDToken: "token"}); err != nil || res.User.Role != "superadmin" {
+		t.Fatalf("pre-provisioned admin login failed: res=%#v err=%v", res, err)
+	}
+	// Default username uses clean local part without full UUID and captures name claim.
+	cleanRepo := newMockUserRepository()
+	tok := firebaseToken("uid-clean", "6640123422@student.chula.ac.th", "google.com", true)
+	tok.Claims["name"] = "Somchai Arts"
+	cleanSvc := auth.NewService(cleanRepo, clientFor(tok))
+	resClean, err := cleanSvc.FirebaseLogin(context.Background(), auth.FirebaseLoginRequest{IDToken: "token"})
+	if err != nil {
+		t.Fatalf("clean login failed: %v", err)
+	}
+	if resClean.User.Username != "6640123422" || resClean.User.FullName != "Somchai Arts" {
+		t.Fatalf("unexpected default username/full_name: %#v", resClean.User)
 	}
 	// Existing profiles cannot bypass the provider rule on protected requests.
 	repo := newMockUserRepository()

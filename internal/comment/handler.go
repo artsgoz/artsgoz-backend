@@ -5,15 +5,21 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/artsgoz/artsgoz-backend/internal/audit"
 	"github.com/gin-gonic/gin"
 )
 
 type Handler struct {
-	service *Service
+	service  *Service
+	auditSvc *audit.Service
 }
 
-func NewHandler(service *Service) *Handler {
-	return &Handler{service: service}
+func NewHandler(service *Service, auditSvc ...*audit.Service) *Handler {
+	var a *audit.Service
+	if len(auditSvc) > 0 {
+		a = auditSvc[0]
+	}
+	return &Handler{service: service, auditSvc: a}
 }
 
 // List handles GET /api/v1/comments
@@ -96,6 +102,8 @@ func (h *Handler) Delete(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+
+	audit.RecordFromContext(c, h.auditSvc, "ลบความคิดเห็น", "comment", id, "", "approved")
 
 	c.JSON(http.StatusOK, gin.H{"message": "comment deleted successfully"})
 }

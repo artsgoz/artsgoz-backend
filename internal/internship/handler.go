@@ -166,7 +166,7 @@ func (h *Handler) ListPublicReviews(c *gin.Context) {
 		Sort:        c.DefaultQuery("sort", "newest"),
 		Page:        page,
 		Limit:       limit,
-	})
+	}, server.UserID(c))
 	if err != nil {
 		writeServiceError(c, err, "failed to list reviews")
 		return
@@ -210,6 +210,60 @@ func (h *Handler) ListAdminReviews(c *gin.Context) {
 	})
 }
 
+func (h *Handler) ListMyReviews(c *gin.Context) {
+	userID := server.UserID(c)
+	if userID == "" {
+		server.WriteError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+		return
+	}
+	items, err := h.service.ListMyReviews(c.Request.Context(), userID)
+	if err != nil {
+		writeServiceError(c, err, "failed to load user reviews")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": items})
+}
+
+func (h *Handler) ListReviewBookmarks(c *gin.Context) {
+	userID := server.UserID(c)
+	if userID == "" {
+		server.WriteError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+		return
+	}
+	items, err := h.service.ListReviewBookmarks(c.Request.Context(), userID)
+	if err != nil {
+		writeServiceError(c, err, "failed to load review bookmarks")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": items})
+}
+
+func (h *Handler) AddReviewBookmark(c *gin.Context) {
+	userID := server.UserID(c)
+	if userID == "" {
+		server.WriteError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+		return
+	}
+	if err := h.service.AddReviewBookmark(c.Request.Context(), userID, c.Param("id")); err != nil {
+		writeServiceError(c, err, "failed to bookmark review")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "bookmarked"})
+}
+
+func (h *Handler) RemoveReviewBookmark(c *gin.Context) {
+	userID := server.UserID(c)
+	if userID == "" {
+		server.WriteError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+		return
+	}
+	if err := h.service.RemoveReviewBookmark(c.Request.Context(), userID, c.Param("id")); err != nil {
+		writeServiceError(c, err, "failed to remove review bookmark")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "bookmark removed"})
+}
+
 func (h *Handler) CreateReview(c *gin.Context) {
 	var req CreateReviewInput
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -221,6 +275,7 @@ func (h *Handler) CreateReview(c *gin.Context) {
 		writeServiceError(c, err, "failed to create review")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "ส่งรีวิวฝึกงานใหม่: "+review.Company, "review", review.ID, review.Role, "pending")
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": gin.H{"id": review.ID, "review": review}})
 }
 
@@ -253,6 +308,16 @@ func (h *Handler) RejectReview(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": nil})
 }
 
+func (h *Handler) HideReview(c *gin.Context) {
+	id := c.Param("id")
+	if err := h.service.HideReview(c.Request.Context(), id); err != nil {
+		writeServiceError(c, err, "failed to hide review")
+		return
+	}
+	audit.RecordFromContext(c, h.auditSvc, "ซ่อนรีวิวฝึกงาน", "review", id, "ซ่อนรีวิวฝึกงานจากหน้าสาธารณะ", "approved")
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": nil})
+}
+
 func (h *Handler) DeleteReview(c *gin.Context) {
 	id := c.Param("id")
 	if err := h.service.DeleteReview(c.Request.Context(), id); err != nil {
@@ -269,6 +334,8 @@ func writeServiceError(c *gin.Context, err error, fallbackMessage string) {
 		server.WriteError(c, http.StatusBadRequest, "BAD_REQUEST", err.Error())
 	case errors.Is(err, ErrNotFound):
 		server.WriteError(c, http.StatusNotFound, "NOT_FOUND", err.Error())
+	case errors.Is(err, ErrConflict):
+		server.WriteError(c, http.StatusConflict, "CONFLICT", err.Error())
 	default:
 		server.WriteError(c, http.StatusInternalServerError, "INTERNAL_SERVER_ERROR", fallbackMessage)
 	}

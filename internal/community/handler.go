@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/artsgoz/artsgoz-backend/internal/article"
+	"github.com/artsgoz/artsgoz-backend/internal/audit"
 	"github.com/artsgoz/artsgoz-backend/internal/comment"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -13,12 +14,17 @@ import (
 )
 
 type Handler struct {
-	svc *Service
-	db  *gorm.DB
+	svc      *Service
+	db       *gorm.DB
+	auditSvc *audit.Service
 }
 
-func NewHandler(svc *Service, db *gorm.DB) *Handler {
-	return &Handler{svc: svc, db: db}
+func NewHandler(svc *Service, db *gorm.DB, auditSvc ...*audit.Service) *Handler {
+	var a *audit.Service
+	if len(auditSvc) > 0 {
+		a = auditSvc[0]
+	}
+	return &Handler{svc: svc, db: db, auditSvc: a}
 }
 
 func failure(c *gin.Context, status int, message string) {
@@ -91,6 +97,7 @@ func (h *Handler) CreateFAQ(c *gin.Context) {
 		writeServiceError(c, err, "failed to create FAQ")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "เพิ่มคำถามที่พบบ่อย (FAQ)", "faq", item.ID, item.Question, "approved")
 	success(c, http.StatusCreated, gin.H{"id": item.ID, "faq": item})
 }
 
@@ -105,6 +112,7 @@ func (h *Handler) UpdateFAQ(c *gin.Context) {
 		writeServiceError(c, err, "failed to update FAQ")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "แก้ไขคำถามที่พบบ่อย (FAQ)", "faq", item.ID, item.Question, "approved")
 	success(c, http.StatusOK, item)
 }
 
@@ -113,6 +121,7 @@ func (h *Handler) DeleteFAQ(c *gin.Context) {
 		writeServiceError(c, err, "failed to delete FAQ")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "ลบคำถามที่พบบ่อย (FAQ)", "faq", c.Param("id"), "", "approved")
 	success(c, http.StatusOK, nil)
 }
 
@@ -132,6 +141,7 @@ func (h *Handler) SubmitContact(c *gin.Context) {
 		writeServiceError(c, err, "failed to submit contact")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "ส่งเรื่องติดต่อสอบถาม", "contact", item.ID, item.Category+": "+item.Name, "pending")
 	success(c, http.StatusCreated, gin.H{"id": item.ID})
 }
 
@@ -184,6 +194,7 @@ func (h *Handler) UpdateContact(c *gin.Context) {
 		writeServiceError(c, err, "failed to update contact")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "อัปเดตสถานะเรื่องติดต่อ", "contact", c.Param("id"), input.Status, "approved")
 	success(c, http.StatusOK, nil)
 }
 
@@ -192,6 +203,7 @@ func (h *Handler) DeleteContact(c *gin.Context) {
 		writeServiceError(c, err, "failed to delete contact")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "ลบเรื่องติดต่อ", "contact", c.Param("id"), "", "approved")
 	success(c, http.StatusOK, nil)
 }
 
@@ -235,6 +247,11 @@ func (h *Handler) ModerateComment(c *gin.Context) {
 		return
 	}
 	if result(c, h.db.WithContext(c.Request.Context()).Model(&comment.Comment{}).Where("id = ?", c.Param("id")).Update("status", input.Status)) {
+		auditStatus := "approved"
+		if input.Status == "rejected" || input.Status == "spam" {
+			auditStatus = "denied"
+		}
+		audit.RecordFromContext(c, h.auditSvc, "ตรวจสอบความคิดเห็น", "comment", c.Param("id"), input.Status, auditStatus)
 		success(c, http.StatusOK, nil)
 	}
 }
@@ -244,6 +261,7 @@ func (h *Handler) DeleteComment(c *gin.Context) {
 		return
 	}
 	if result(c, h.db.WithContext(c.Request.Context()).Where("id = ?", c.Param("id")).Delete(&comment.Comment{})) {
+		audit.RecordFromContext(c, h.auditSvc, "ลบความคิดเห็น", "comment", c.Param("id"), "", "approved")
 		success(c, http.StatusOK, nil)
 	}
 }

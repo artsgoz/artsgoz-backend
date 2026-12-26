@@ -8,15 +8,21 @@ import (
 	"strings"
 	"time"
 
+	"github.com/artsgoz/artsgoz-backend/internal/audit"
 	"github.com/gin-gonic/gin"
 )
 
 type Handler struct {
-	service *Service
+	service  *Service
+	auditSvc *audit.Service
 }
 
-func NewHandler(service *Service) *Handler {
-	return &Handler{service: service}
+func NewHandler(service *Service, auditSvc ...*audit.Service) *Handler {
+	var a *audit.Service
+	if len(auditSvc) > 0 {
+		a = auditSvc[0]
+	}
+	return &Handler{service: service, auditSvc: a}
 }
 
 func getUserContext(c *gin.Context) UserContext {
@@ -229,6 +235,8 @@ func (h *Handler) Create(c *gin.Context) {
 		return
 	}
 
+	audit.RecordFromContext(c, h.auditSvc, "สร้างบทความ", "article", item.ID, item.Title, "approved")
+
 	c.Header("Location", fmt.Sprintf("/api/v1/admin/articles/%s", item.ID))
 	item.Success = true
 	if isAdminRoute {
@@ -370,6 +378,8 @@ func (h *Handler) Update(c *gin.Context) {
 		return
 	}
 
+	audit.RecordFromContext(c, h.auditSvc, "แก้ไขบทความ", "article", item.ID, item.Title, "approved")
+
 	item.Success = true
 	if isAdminRoute {
 		c.JSON(http.StatusOK, gin.H{
@@ -419,6 +429,8 @@ func (h *Handler) UpdateStatus(c *gin.Context) {
 		return
 	}
 
+	audit.RecordFromContext(c, h.auditSvc, "เปลี่ยนสถานะบทความ", "article", item.ID, fmt.Sprintf("%s (%s)", item.Title, item.Status), "approved")
+
 	item.Success = true
 	if isAdminRoute {
 		c.JSON(http.StatusOK, gin.H{
@@ -460,6 +472,8 @@ func (h *Handler) Delete(c *gin.Context) {
 		}
 		return
 	}
+
+	audit.RecordFromContext(c, h.auditSvc, "ลบบทความ", "article", id, "", "approved")
 
 	if isAdminRoute {
 		c.JSON(http.StatusOK, gin.H{
@@ -592,6 +606,8 @@ func (h *Handler) CreateCategory(c *gin.Context) {
 		return
 	}
 
+	audit.RecordFromContext(c, h.auditSvc, "สร้างหมวดหมู่บทความ", "category", item.ID, item.Name, "approved")
+
 	c.Header("Location", fmt.Sprintf("/api/v1/admin/categories/%s", item.ID))
 	c.JSON(http.StatusCreated, item)
 }
@@ -642,6 +658,8 @@ func (h *Handler) UpdateCategory(c *gin.Context) {
 		return
 	}
 
+	audit.RecordFromContext(c, h.auditSvc, "แก้ไขหมวดหมู่บทความ", "category", item.ID, item.Name, "approved")
+
 	c.JSON(http.StatusOK, item)
 }
 
@@ -656,6 +674,8 @@ func (h *Handler) DeleteCategory(c *gin.Context) {
 		_ = c.Error(err)
 		return
 	}
+
+	audit.RecordFromContext(c, h.auditSvc, "ลบหมวดหมู่บทความ", "category", id, "", "approved")
 
 	c.JSON(http.StatusOK, gin.H{
 		"message": "category deleted successfully",

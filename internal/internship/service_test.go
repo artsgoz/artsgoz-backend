@@ -10,16 +10,18 @@ import (
 )
 
 type stubRepo struct {
-	internships map[string]internship.Internship
-	bookmarks   map[string]map[string]bool
-	reviews     map[string]internship.Review
+	internships     map[string]internship.Internship
+	bookmarks       map[string]map[string]bool
+	reviewBookmarks map[string]map[string]bool
+	reviews         map[string]internship.Review
 }
 
 func newStubRepo() *stubRepo {
 	return &stubRepo{
-		internships: map[string]internship.Internship{},
-		bookmarks:   map[string]map[string]bool{},
-		reviews:     map[string]internship.Review{},
+		internships:     map[string]internship.Internship{},
+		bookmarks:       map[string]map[string]bool{},
+		reviewBookmarks: map[string]map[string]bool{},
+		reviews:         map[string]internship.Review{},
 	}
 }
 
@@ -141,6 +143,48 @@ func (r *stubRepo) DeleteReview(ctx context.Context, id string) error {
 		return internship.ErrNotFound
 	}
 	delete(r.reviews, id)
+	return nil
+}
+
+func (r *stubRepo) ListUserReviews(ctx context.Context, userID string) ([]internship.Review, error) {
+	var out []internship.Review
+	for _, rev := range r.reviews {
+		if rev.UserID != nil && *rev.UserID == userID {
+			out = append(out, rev)
+		}
+	}
+	return out, nil
+}
+
+func (r *stubRepo) ListUserReviewBookmarkIDs(ctx context.Context, userID string) ([]string, error) {
+	var ids []string
+	for id := range r.reviewBookmarks[userID] {
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+func (r *stubRepo) ListBookmarkedReviews(ctx context.Context, userID string) ([]internship.Review, error) {
+	var out []internship.Review
+	for id := range r.reviewBookmarks[userID] {
+		if rev, ok := r.reviews[id]; ok && rev.Status == "approved" {
+			rev.IsBookmarked = true
+			out = append(out, rev)
+		}
+	}
+	return out, nil
+}
+
+func (r *stubRepo) AddReviewBookmark(ctx context.Context, userID string, reviewID string) error {
+	if r.reviewBookmarks[userID] == nil {
+		r.reviewBookmarks[userID] = map[string]bool{}
+	}
+	r.reviewBookmarks[userID][reviewID] = true
+	return nil
+}
+
+func (r *stubRepo) RemoveReviewBookmark(ctx context.Context, userID string, reviewID string) error {
+	delete(r.reviewBookmarks[userID], reviewID)
 	return nil
 }
 

@@ -5,8 +5,30 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/artsgoz/artsgoz-backend/internal/user"
 	"github.com/gin-gonic/gin"
 )
+
+func buildAuthUserPayload(u *user.User) gin.H {
+	return gin.H{
+		"id":                  u.ID,
+		"username":            u.Username,
+		"email":               u.Email,
+		"role":                u.Role,
+		"avatar_url":          u.AvatarURL,
+		"full_name":           u.FullName,
+		"nickname":            u.Nickname,
+		"phone":               u.Phone,
+		"student_id":          u.StudentID,
+		"curriculum_id":       u.CurriculumID,
+		"minor_department_id": u.MinorDepartmentID,
+		"pdpa_agreed":         u.PDPAAgreed,
+		"pdpa_agreed_at":      u.PDPAAgreedAt,
+		"pdpa_version":        u.PDPAVersion,
+		"created_at":          u.CreatedAt,
+		"updated_at":          u.UpdatedAt,
+	}
+}
 
 type Handler struct {
 	service *Service
@@ -33,16 +55,7 @@ func (h *Handler) FirebaseLogin(c *gin.Context) {
 		return
 	}
 
-	userData := gin.H{
-		"id":           response.User.ID,
-		"firebase_uid": response.User.FirebaseUID,
-		"username":     response.User.Username,
-		"email":        response.User.Email,
-		"role":         response.User.Role,
-		"avatar_url":   response.User.AvatarURL,
-		"created_at":   response.User.CreatedAt,
-		"updated_at":   response.User.UpdatedAt,
-	}
+	userData := buildAuthUserPayload(response.User)
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -81,16 +94,7 @@ func (h *Handler) Me(c *gin.Context) {
 		return
 	}
 
-	userData := gin.H{
-		"id":           profile.ID,
-		"firebase_uid": profile.FirebaseUID,
-		"username":     profile.Username,
-		"email":        profile.Email,
-		"role":         profile.Role,
-		"avatar_url":   profile.AvatarURL,
-		"created_at":   profile.CreatedAt,
-		"updated_at":   profile.UpdatedAt,
-	}
+	userData := buildAuthUserPayload(profile)
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
