@@ -31,7 +31,8 @@ func (h *Handler) List(c *gin.Context) {
 
 	result, err := h.service.List(c.Request.Context(), page, limit, search, articleID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		_ = c.Error(err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load comments"})
 		return
 	}
 
@@ -81,7 +82,8 @@ func (h *Handler) Create(c *gin.Context) {
 		case errors.Is(err, ErrInvalidContent), errors.Is(err, ErrInvalidAuthor), errors.Is(err, ErrInvalidArticle):
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		default:
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			_ = c.Error(err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create comment"})
 		}
 		return
 	}
@@ -93,7 +95,8 @@ func (h *Handler) Create(c *gin.Context) {
 func (h *Handler) Delete(c *gin.Context) {
 	id := c.Param("id")
 	if err := h.service.Delete(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		_ = c.Error(err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete comment"})
 		return
 	}
 

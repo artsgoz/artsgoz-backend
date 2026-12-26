@@ -68,14 +68,17 @@ func (r *gormRepository) RecordArticleView(ctx context.Context, articleID, ipHas
 
 	if err := r.db.WithContext(ctx).Table("articles").
 		Where("id = ?", articleID).
-		Update("view_count", gorm.Expr("view_count + 1")).Error; err != nil {
+		UpdateColumns(map[string]interface{}{
+			"view_count":  gorm.Expr("view_count + 1"),
+			"views_count": gorm.Expr("views_count + 1"),
+		}).Error; err != nil {
 		return 0, err
 	}
 
 	var count int64
 	_ = r.db.WithContext(ctx).Table("articles").
 		Where("id = ?", articleID).
-		Select("view_count").
+		Select("GREATEST(COALESCE(views_count, 0), COALESCE(view_count, 0))").
 		Scan(&count).Error
 
 	return count, nil
@@ -89,6 +92,7 @@ func (r *gormRepository) GetArticlesCountByStatus(ctx context.Context) (total in
 	var results []StatusCount
 	err = r.db.WithContext(ctx).Table("articles").
 		Select("status, COUNT(*) as count").
+		Where("deleted_at IS NULL").
 		Group("status").
 		Scan(&results).Error
 	if err != nil {
@@ -111,7 +115,8 @@ func (r *gormRepository) GetArticlesCountByStatus(ctx context.Context) (total in
 func (r *gormRepository) GetTotalArticleViews(ctx context.Context) (int64, error) {
 	var total *int64
 	err := r.db.WithContext(ctx).Table("articles").
-		Select("COALESCE(SUM(view_count), SUM(views_count), 0)").
+		Select("COALESCE(SUM(GREATEST(COALESCE(views_count, 0), COALESCE(view_count, 0))), 0)").
+		Where("deleted_at IS NULL").
 		Scan(&total).Error
 	if err != nil || total == nil {
 		return 0, err
@@ -122,7 +127,7 @@ func (r *gormRepository) GetTotalArticleViews(ctx context.Context) (int64, error
 func (r *gormRepository) GetPublishedArticlesCount(ctx context.Context) (int64, error) {
 	var count int64
 	err := r.db.WithContext(ctx).Table("articles").
-		Where("status = ?", "published").
+		Where("status = ? AND deleted_at IS NULL", "published").
 		Count(&count).Error
 	return count, err
 }
@@ -134,9 +139,9 @@ func (r *gormRepository) GetTopCategories(ctx context.Context, limit int) ([]str
 	var results []string
 	err := r.db.WithContext(ctx).Table("articles").
 		Select("category").
-		Where("category != '' AND category IS NOT NULL").
+		Where("category != '' AND category IS NOT NULL AND deleted_at IS NULL").
 		Group("category").
-		Order("COALESCE(SUM(views_count), 0) DESC, COUNT(*) DESC").
+		Order("COALESCE(SUM(GREATEST(COALESCE(views_count, 0), COALESCE(view_count, 0))), 0) DESC, COUNT(*) DESC").
 		Limit(limit).
 		Pluck("category", &results).Error
 	return results, err
@@ -145,8 +150,8 @@ func (r *gormRepository) GetTopCategories(ctx context.Context, limit int) ([]str
 func (r *gormRepository) GetCategoryCounts(ctx context.Context) ([]CategoryCount, error) {
 	var results []CategoryCount
 	err := r.db.WithContext(ctx).Table("articles").
-		Select("category, COUNT(*) as count, COALESCE(SUM(views_count), 0) as views").
-		Where("category != '' AND category IS NOT NULL").
+		Select("category, COUNT(*) as count, COALESCE(SUM(GREATEST(COALESCE(views_count, 0), COALESCE(view_count, 0))), 0) as views").
+		Where("category != '' AND category IS NOT NULL AND deleted_at IS NULL").
 		Group("category").
 		Order("views DESC, count DESC").
 		Scan(&results).Error
@@ -157,7 +162,7 @@ func (r *gormRepository) GetCategoryCounts(ctx context.Context) ([]CategoryCount
 func (r *gormRepository) GetDistinctCategoryCount(ctx context.Context) (int, error) {
 	var count int64
 	err := r.db.WithContext(ctx).Table("articles").
-		Where("category != '' AND category IS NOT NULL").
+		Where("category != '' AND category IS NOT NULL AND deleted_at IS NULL").
 		Distinct("category").
 		Count(&count).Error
 	return int(count), err
@@ -169,8 +174,8 @@ func (r *gormRepository) GetTopArticles(ctx context.Context, limit int) ([]Artic
 	}
 	var articles []ArticleSummary
 	err := r.db.WithContext(ctx).
-		Where("status = ?", "published").
-		Order("views_count DESC, created_at DESC").
+		Where("status = ? AND deleted_at IS NULL", "published").
+		Order("GREATEST(COALESCE(views_count, 0), COALESCE(view_count, 0)) DESC, created_at DESC").
 		Limit(limit).
 		Find(&articles).Error
 	return articles, err
@@ -179,7 +184,7 @@ func (r *gormRepository) GetTopArticles(ctx context.Context, limit int) ([]Artic
 func (r *gormRepository) GetPublishedArticlesForExport(ctx context.Context) ([]ArticleSummary, error) {
 	var articles []ArticleSummary
 	err := r.db.WithContext(ctx).
-		Where("status = ?", "published").
+		Where("status = ? AND deleted_at IS NULL", "published").
 		Order("published_at DESC, created_at DESC").
 		Find(&articles).Error
 	return articles, err
