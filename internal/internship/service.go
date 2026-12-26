@@ -16,6 +16,7 @@ import (
 var (
 	ErrNotFound   = errors.New("record not found")
 	ErrValidation = errors.New("validation failed")
+	ErrConflict   = errors.New("conflict")
 )
 
 var languageLogoMap = map[string]string{
@@ -355,9 +356,68 @@ func (s *Service) RemoveBookmark(ctx context.Context, userID string, internshipI
 	return s.repo.RemoveBookmark(ctx, userID, internshipID)
 }
 
-func (s *Service) ListPublicReviews(ctx context.Context, filter ListFilter) (*ReviewListResult, error) {
+func (s *Service) ListPublicReviews(ctx context.Context, filter ListFilter, userID ...string) (*ReviewListResult, error) {
 	filter.Status = "approved"
-	return s.listReviews(ctx, filter)
+	res, err := s.listReviews(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	if len(userID) > 0 && strings.TrimSpace(userID[0]) != "" && len(res.Items) > 0 {
+		ids, bmErr := s.repo.ListUserReviewBookmarkIDs(ctx, strings.TrimSpace(userID[0]))
+		if bmErr == nil {
+			bookmarked := make(map[string]bool, len(ids))
+			for _, id := range ids {
+				bookmarked[id] = true
+			}
+			for i := range res.Items {
+				res.Items[i].IsBookmarked = bookmarked[res.Items[i].ID]
+			}
+		}
+	}
+	return res, nil
+}
+
+func (s *Service) ListMyReviews(ctx context.Context, userID string) ([]Review, error) {
+	items, err := s.repo.ListUserReviews(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		return []Review{}, nil
+	}
+	return items, nil
+}
+
+func (s *Service) ListReviewBookmarks(ctx context.Context, userID string) ([]Review, error) {
+	items, err := s.repo.ListBookmarkedReviews(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		return []Review{}, nil
+	}
+	return items, nil
+}
+
+func (s *Service) AddReviewBookmark(ctx context.Context, userID string, reviewID string) error {
+	if _, err := uuid.Parse(reviewID); err != nil {
+		return fmt.Errorf("%w: invalid review ID", ErrValidation)
+	}
+	existing, err := s.repo.FindReviewByID(ctx, reviewID)
+	if err != nil {
+		return err
+	}
+	if existing == nil || existing.Status != "approved" {
+		return ErrNotFound
+	}
+	return s.repo.AddReviewBookmark(ctx, userID, reviewID)
+}
+
+func (s *Service) RemoveReviewBookmark(ctx context.Context, userID string, reviewID string) error {
+	if _, err := uuid.Parse(reviewID); err != nil {
+		return fmt.Errorf("%w: invalid review ID", ErrValidation)
+	}
+	return s.repo.RemoveReviewBookmark(ctx, userID, reviewID)
 }
 
 func (s *Service) ListAdminReviews(ctx context.Context, filter ListFilter) (*ReviewListResult, error) {
@@ -465,6 +525,16 @@ func (s *Service) ApproveReview(ctx context.Context, id string) error {
 	if _, err := uuid.Parse(id); err != nil {
 		return fmt.Errorf("%w: invalid review ID", ErrValidation)
 	}
+	existing, err := s.repo.FindReviewByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if existing == nil {
+		return ErrNotFound
+	}
+	if existing.Status == "approved" {
+		return fmt.Errorf("%w: review is already approved", ErrConflict)
+	}
 	return s.repo.UpdateReviewStatus(ctx, id, "approved", "")
 }
 
@@ -472,7 +542,37 @@ func (s *Service) RejectReview(ctx context.Context, id string, reason string) er
 	if _, err := uuid.Parse(id); err != nil {
 		return fmt.Errorf("%w: invalid review ID", ErrValidation)
 	}
+	existing, err := s.repo.FindReviewByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if existing == nil {
+		return ErrNotFound
+	}
+	if existing.Status == "rejected" {
+		return fmt.Errorf("%w: review is already rejected", ErrConflict)
+	}
 	return s.repo.UpdateReviewStatus(ctx, id, "rejected", strings.TrimSpace(reason))
+}
+
+func (s *Service) HideReview(ctx context.Context, id string) error {
+	if _, err := uuid.Parse(id); err != nil {
+		return fmt.Errorf("%w: invalid review ID", ErrValidation)
+	}
+	existing, err := s.repo.FindReviewByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if existing == nil {
+		return ErrNotFound
+	}
+	if existing.Status == "hidden" {
+		return fmt.Errorf("%w: review is already hidden", ErrConflict)
+	}
+	if existing.Status != "approved" {
+		return fmt.Errorf("%w: only approved reviews can be hidden", ErrValidation)
+	}
+	return s.repo.UpdateReviewStatus(ctx, id, "hidden", "")
 }
 
 func (s *Service) DeleteReview(ctx context.Context, id string) error {

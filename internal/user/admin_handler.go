@@ -9,15 +9,27 @@ import (
 	"strings"
 	"time"
 
+	"github.com/artsgoz/artsgoz-backend/internal/audit"
 	"github.com/artsgoz/artsgoz-backend/internal/media"
 	"github.com/gin-gonic/gin"
 )
 
-const maxAvatarSize = 5 * 1024 * 1024
+const (
+	maxAvatarSize     = 5 * 1024 * 1024
+	maxAvatarBodySize = maxAvatarSize + 1024*1024 // allow 1MB multipart overhead
+)
+
+var allowedAvatarMIMEs = map[string]bool{
+	"image/jpeg": true,
+	"image/png":  true,
+	"image/webp": true,
+	"image/gif":  true,
+}
 
 type AdminHandler struct {
 	adminService AdminService
 	storage      media.StorageProvider
+	auditSvc     *audit.Service
 }
 
 func NewAdminHandler(u AdminService, storage ...media.StorageProvider) *AdminHandler {
@@ -29,6 +41,11 @@ func NewAdminHandler(u AdminService, storage ...media.StorageProvider) *AdminHan
 		adminService: u,
 		storage:      provider,
 	}
+}
+
+func (h *AdminHandler) SetAuditService(auditSvc *audit.Service) *AdminHandler {
+	h.auditSvc = auditSvc
+	return h
 }
 
 func writeUserError(c *gin.Context, status int, code, message string) {
@@ -81,10 +98,44 @@ func (h *AdminHandler) UpdateUserRole(c *gin.Context) {
 		return
 	}
 
+	callerID := getUserIDFromContext(c)
+	if callerID != "" && callerID == id {
+		writeUserError(c, http.StatusForbidden, "FORBIDDEN", "cannot modify your own role")
+		return
+	}
+
+	callerRole := strings.ToLower(strings.TrimSpace(c.GetString("user_role")))
+	if callerRole == "" {
+		callerRole = strings.ToLower(strings.TrimSpace(c.GetString("role")))
+	}
+
+	// Prevent privilege escalation: only superadmin may assign the superadmin role.
+	targetNewRole := strings.ToLower(strings.TrimSpace(req.Role))
+	if targetNewRole == "superadmin" && callerRole != "superadmin" {
+		writeUserError(c, http.StatusForbidden, "FORBIDDEN", "only superadmin can assign the superadmin role")
+		return
+	}
+
+	// Prevent non-superadmin from modifying an existing superadmin user.
+	oldRole := ""
+	if existing, err := h.adminService.GetProfile(c.Request.Context(), id); err == nil && existing != nil {
+		oldRole = existing.Role
+		if strings.EqualFold(existing.Role, "superadmin") && callerRole != "superadmin" {
+			writeUserError(c, http.StatusForbidden, "FORBIDDEN", "only superadmin can modify a superadmin user")
+			return
+		}
+	}
+
 	if err := h.adminService.UpdateUserRole(id, req.Role); err != nil {
 		writeServiceError(c, err, "failed to update user role")
 		return
 	}
+
+	detail := targetNewRole
+	if oldRole != "" {
+		detail = fmt.Sprintf("%s -> %s", oldRole, targetNewRole)
+	}
+	audit.RecordFromContext(c, h.auditSvc, "เปลี่ยนสิทธิ์ผู้ใช้", "user", id, detail, "approved")
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -257,10 +308,24 @@ func (h *AdminHandler) UploadAvatar(c *gin.Context) {
 		return
 	}
 
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAvatarBodySize)
+
 	file, err := c.FormFile("avatar")
 	if err != nil {
-		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "avatar file is required")
-		return
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeUserError(c, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "file size exceeds 5MB limit")
+			return
+		}
+		file, err = c.FormFile("file")
+		if err != nil {
+			if errors.As(err, &maxBytesErr) {
+				writeUserError(c, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "file size exceeds 5MB limit")
+				return
+			}
+			writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "avatar file is required")
+			return
+		}
 	}
 
 	// Validate size (max 5MB)
@@ -292,8 +357,8 @@ func (h *AdminHandler) UploadAvatar(c *gin.Context) {
 		return
 	}
 	contentType := http.DetectContentType(data)
-	if !strings.HasPrefix(contentType, "image/") {
-		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "avatar file is not an image")
+	if !allowedAvatarMIMEs[contentType] {
+		writeUserError(c, http.StatusBadRequest, "BAD_REQUEST", "avatar file must be a valid JPEG, PNG, WebP, or GIF image")
 		return
 	}
 

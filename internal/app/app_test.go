@@ -32,7 +32,7 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 			{"GET", "/internships"}, {"GET", "/internships/:id"}, {"GET", "/internships/bookmarks"},
 			{"POST", "/internships/:id/bookmark"}, {"DELETE", "/internships/:id/bookmark"},
 			{"GET", "/admin/internships"}, {"GET", "/admin/internships/:id"}, {"POST", "/admin/internships"}, {"PUT", "/admin/internships/:id"}, {"DELETE", "/admin/internships/:id"},
-			{"GET", "/reviews"}, {"POST", "/reviews"}, {"GET", "/admin/reviews"}, {"PUT", "/admin/reviews/:id/approve"}, {"PUT", "/admin/reviews/:id/reject"}, {"DELETE", "/admin/reviews/:id"},
+			{"GET", "/reviews"}, {"GET", "/reviews/me"}, {"GET", "/reviews/bookmarks"}, {"POST", "/reviews"}, {"POST", "/reviews/:id/bookmark"}, {"DELETE", "/reviews/:id/bookmark"}, {"GET", "/admin/reviews"}, {"PUT", "/admin/reviews/:id/approve"}, {"PUT", "/admin/reviews/:id/reject"}, {"PUT", "/admin/reviews/:id/hide"}, {"DELETE", "/admin/reviews/:id"},
 			{"GET", "/documents"}, {"GET", "/documents/:id"}, {"GET", "/documents/bookmarks"}, {"POST", "/documents/:id/bookmark"}, {"DELETE", "/documents/:id/bookmark"},
 			{"GET", "/admin/documents"}, {"GET", "/admin/documents/:id"}, {"POST", "/admin/documents"}, {"PUT", "/admin/documents/:id"}, {"DELETE", "/admin/documents/:id"},
 			{"GET", "/clubs"}, {"GET", "/clubs/:id"},
@@ -53,7 +53,7 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 			"/admin/professors", "/admin/internships", "/admin/reviews", "/admin/dashboard/stats",
 			"/admin/documents", "/admin/clubs", "/admin/audit-logs", "/admin/goz-overview",
 			"/admin/banners", "/admin/events", "/admin/about",
-			"/user/pdpa", "/credit-tracking/profile", "/credit-tracking/subjects", "/internships/bookmarks", "/documents/bookmarks",
+			"/user/pdpa", "/credit-tracking/profile", "/credit-tracking/subjects", "/internships/bookmarks", "/documents/bookmarks", "/reviews/me", "/reviews/bookmarks",
 		} {
 			request := httptest.NewRequest(http.MethodGet, prefix+path, nil)
 			request.Header.Set("X-User-Role", "editor")

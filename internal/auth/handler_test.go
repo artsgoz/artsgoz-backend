@@ -167,6 +167,13 @@ func TestFirebaseLoginAndProtectedRoutes(t *testing.T) {
 			if response.Code != http.StatusOK {
 				t.Fatalf("profile status=%d", response.Code)
 			}
+			meResp := request(app, http.MethodGet, "/api/v1/me", "", "firebase-token")
+			if meResp.Code != http.StatusOK {
+				t.Fatalf("/me status=%d", meResp.Code)
+			}
+			if !bytes.Contains(meResp.Body.Bytes(), []byte(`"full_name"`)) || !bytes.Contains(meResp.Body.Bytes(), []byte(`"pdpa_agreed"`)) || bytes.Contains(meResp.Body.Bytes(), []byte(`"firebase_uid"`)) {
+				t.Fatalf("/me payload missing profile fields or exposed firebase_uid: %s", meResp.Body.String())
+			}
 			for _, token := range []string{"", "legacy-backend-jwt", "expired"} {
 				if response := request(app, http.MethodGet, "/api/v1/auth/me", "", token); response.Code != http.StatusUnauthorized {
 					t.Fatalf("token %q: status=%d", token, response.Code)
