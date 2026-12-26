@@ -2,11 +2,13 @@ package article
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/artsgoz/artsgoz-backend/internal/audit"
 	"github.com/gin-gonic/gin"
 )
 
@@ -345,5 +347,57 @@ func TestHandler_IncrementViews(t *testing.T) {
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d", rec.Code)
+	}
+}
+
+type stubArticleAuditRepo struct {
+	logs []audit.AuditLog
+}
+
+func (s *stubArticleAuditRepo) Create(_ context.Context, entry *audit.AuditLog) error {
+	s.logs = append(s.logs, *entry)
+	return nil
+}
+func (s *stubArticleAuditRepo) List(_ context.Context, _ audit.ListFilter) ([]audit.AuditLog, int64, error) {
+	return s.logs, int64(len(s.logs)), nil
+}
+func (s *stubArticleAuditRepo) GetOverviewCounts(_ context.Context) (*audit.GozDashboardOverview, error) {
+	return &audit.GozDashboardOverview{}, nil
+}
+
+func TestHandler_RecordsAdminAuditLogs(t *testing.T) {
+	t.Parallel()
+
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	repo := newArticleRepoStub()
+	svc := NewService(repo)
+	auditRepo := &stubArticleAuditRepo{}
+	auditSvc := audit.NewService(auditRepo)
+	handler := NewHandler(svc, auditSvc)
+
+	authMW := func(c *gin.Context) {
+		c.Set("user_id", "admin-1")
+		c.Set("username", "editor1")
+		c.Set("user_role", "editor")
+		c.Next()
+	}
+	api := engine.Group("/api")
+	RegisterRoutes(api, handler, authMW)
+
+	body, _ := json.Marshal(map[string]any{
+		"title":   "Audit Test Article",
+		"content": "Content body",
+		"status":  "draft",
+	})
+	req, _ := http.NewRequest(http.MethodPost, "/api/admin/articles", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(auditRepo.logs) != 1 || auditRepo.logs[0].EntityType != "article" || auditRepo.logs[0].Status != "approved" {
+		t.Fatalf("unexpected audit logs: %#v", auditRepo.logs)
 	}
 }

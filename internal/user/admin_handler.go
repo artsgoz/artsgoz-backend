@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/artsgoz/artsgoz-backend/internal/audit"
 	"github.com/artsgoz/artsgoz-backend/internal/media"
 	"github.com/gin-gonic/gin"
 )
@@ -28,6 +29,7 @@ var allowedAvatarMIMEs = map[string]bool{
 type AdminHandler struct {
 	adminService AdminService
 	storage      media.StorageProvider
+	auditSvc     *audit.Service
 }
 
 func NewAdminHandler(u AdminService, storage ...media.StorageProvider) *AdminHandler {
@@ -39,6 +41,11 @@ func NewAdminHandler(u AdminService, storage ...media.StorageProvider) *AdminHan
 		adminService: u,
 		storage:      provider,
 	}
+}
+
+func (h *AdminHandler) SetAuditService(auditSvc *audit.Service) *AdminHandler {
+	h.auditSvc = auditSvc
+	return h
 }
 
 func writeUserError(c *gin.Context, status int, code, message string) {
@@ -91,11 +98,30 @@ func (h *AdminHandler) UpdateUserRole(c *gin.Context) {
 		return
 	}
 
+	callerID := getUserIDFromContext(c)
+	if callerID != "" && callerID == id {
+		writeUserError(c, http.StatusForbidden, "FORBIDDEN", "cannot modify your own role")
+		return
+	}
+
+	callerRole := strings.ToLower(strings.TrimSpace(c.GetString("user_role")))
+	if callerRole == "" {
+		callerRole = strings.ToLower(strings.TrimSpace(c.GetString("role")))
+	}
+
 	// Prevent privilege escalation: only superadmin may assign the superadmin role.
-	if strings.EqualFold(strings.TrimSpace(req.Role), "superadmin") {
-		callerRole := strings.ToLower(strings.TrimSpace(c.GetString("user_role")))
-		if callerRole != "superadmin" {
-			writeUserError(c, http.StatusForbidden, "FORBIDDEN", "only superadmin can assign the superadmin role")
+	targetNewRole := strings.ToLower(strings.TrimSpace(req.Role))
+	if targetNewRole == "superadmin" && callerRole != "superadmin" {
+		writeUserError(c, http.StatusForbidden, "FORBIDDEN", "only superadmin can assign the superadmin role")
+		return
+	}
+
+	// Prevent non-superadmin from modifying an existing superadmin user.
+	oldRole := ""
+	if existing, err := h.adminService.GetProfile(c.Request.Context(), id); err == nil && existing != nil {
+		oldRole = existing.Role
+		if strings.EqualFold(existing.Role, "superadmin") && callerRole != "superadmin" {
+			writeUserError(c, http.StatusForbidden, "FORBIDDEN", "only superadmin can modify a superadmin user")
 			return
 		}
 	}
@@ -104,6 +130,12 @@ func (h *AdminHandler) UpdateUserRole(c *gin.Context) {
 		writeServiceError(c, err, "failed to update user role")
 		return
 	}
+
+	detail := targetNewRole
+	if oldRole != "" {
+		detail = fmt.Sprintf("%s -> %s", oldRole, targetNewRole)
+	}
+	audit.RecordFromContext(c, h.auditSvc, "เปลี่ยนสิทธิ์ผู้ใช้", "user", id, detail, "approved")
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

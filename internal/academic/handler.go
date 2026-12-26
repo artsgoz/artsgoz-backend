@@ -4,16 +4,22 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/artsgoz/artsgoz-backend/internal/audit"
 	"github.com/artsgoz/artsgoz-backend/internal/server"
 	"github.com/gin-gonic/gin"
 )
 
 type Handler struct {
-	service *Service
+	service  *Service
+	auditSvc *audit.Service
 }
 
-func NewHandler(service *Service) *Handler {
-	return &Handler{service: service}
+func NewHandler(service *Service, auditSvc ...*audit.Service) *Handler {
+	var a *audit.Service
+	if len(auditSvc) > 0 {
+		a = auditSvc[0]
+	}
+	return &Handler{service: service, auditSvc: a}
 }
 
 func (h *Handler) ListCurricula(c *gin.Context) {
@@ -148,6 +154,7 @@ func (h *Handler) CreateCurriculum(c *gin.Context) {
 		writeServiceError(c, err, "failed to create curriculum")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "เพิ่มหลักสูตร", "curriculum", item.ID, item.Code+" - "+item.Name, "approved")
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": item})
 }
 
@@ -162,6 +169,7 @@ func (h *Handler) UpdateCurriculum(c *gin.Context) {
 		writeServiceError(c, err, "failed to update curriculum")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "แก้ไขหลักสูตร", "curriculum", item.ID, item.Code+" - "+item.Name, "approved")
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": item})
 }
 
@@ -176,6 +184,7 @@ func (h *Handler) CreateSection(c *gin.Context) {
 		writeServiceError(c, err, "failed to create section")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "เพิ่มหมวดวิชาในหลักสูตร", "curriculum_section", item.ID, item.Title, "approved")
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": item})
 }
 
@@ -190,6 +199,7 @@ func (h *Handler) CreateCourse(c *gin.Context) {
 		writeServiceError(c, err, "failed to create course")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "เพิ่มรายวิชา", "course", item.ID, item.CourseCode+" - "+item.Name, "approved")
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": item})
 }
 

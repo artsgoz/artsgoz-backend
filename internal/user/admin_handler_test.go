@@ -14,9 +14,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/artsgoz/artsgoz-backend/internal/audit"
 	"github.com/artsgoz/artsgoz-backend/internal/user"
 	"github.com/gin-gonic/gin"
 )
+
+type stubUserAuditRepo struct {
+	logs []audit.AuditLog
+}
+
+func (s *stubUserAuditRepo) Create(_ context.Context, entry *audit.AuditLog) error {
+	s.logs = append(s.logs, *entry)
+	return nil
+}
+func (s *stubUserAuditRepo) List(_ context.Context, _ audit.ListFilter) ([]audit.AuditLog, int64, error) {
+	return s.logs, int64(len(s.logs)), nil
+}
+func (s *stubUserAuditRepo) GetOverviewCounts(_ context.Context) (*audit.GozDashboardOverview, error) {
+	return &audit.GozDashboardOverview{}, nil
+}
 
 type stubStorageProvider struct {
 	lastPath        string
@@ -171,6 +187,18 @@ func TestUserRoutes_AdminUsersAndRoleEscalationGuard(t *testing.T) {
 		t.Fatalf("expected 403 when admin tries to assign superadmin, got %d: %s", recEsc.Code, recEsc.Body.String())
 	}
 
+	// 3b. Admin CANNOT modify their own role -> 403
+	bodySelf, _ := json.Marshal(map[string]string{"role": "editor"})
+	reqSelf, _ := http.NewRequest(http.MethodPut, "/api/v1/admin/users/u-admin/role", bytes.NewReader(bodySelf))
+	reqSelf.Header.Set("Content-Type", "application/json")
+	reqSelf.Header.Set("X-User-ID", "u-admin")
+	reqSelf.Header.Set("X-User-Role", "admin")
+	recSelf := httptest.NewRecorder()
+	router.ServeHTTP(recSelf, reqSelf)
+	if recSelf.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when admin tries to modify own role, got %d: %s", recSelf.Code, recSelf.Body.String())
+	}
+
 	// 4. Superadmin CAN assign superadmin -> 200
 	reqSuper, _ := http.NewRequest(http.MethodPut, "/api/v1/admin/users/u-member/role", bytes.NewReader(bodySuper))
 	reqSuper.Header.Set("Content-Type", "application/json")
@@ -185,8 +213,30 @@ func TestUserRoutes_AdminUsersAndRoleEscalationGuard(t *testing.T) {
 		t.Fatalf("expected role updated to superadmin, got %q", repo.users["u-member"].Role)
 	}
 
-	// 5. Admin can assign editor -> 200
+	// 5. Admin CANNOT modify an existing superadmin user -> 403
 	bodyEd, _ := json.Marshal(map[string]string{"role": "editor"})
+	reqDemoteSuper, _ := http.NewRequest(http.MethodPut, "/api/v1/admin/users/u-member/role", bytes.NewReader(bodyEd))
+	reqDemoteSuper.Header.Set("Content-Type", "application/json")
+	reqDemoteSuper.Header.Set("X-User-ID", "u-admin")
+	reqDemoteSuper.Header.Set("X-User-Role", "admin")
+	recDemoteSuper := httptest.NewRecorder()
+	router.ServeHTTP(recDemoteSuper, reqDemoteSuper)
+	if recDemoteSuper.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when admin tries to demote superadmin, got %d: %s", recDemoteSuper.Code, recDemoteSuper.Body.String())
+	}
+
+	// 6. Superadmin demotes u-member back to member, then Admin assigns editor -> 200
+	bodyMem, _ := json.Marshal(map[string]string{"role": "member"})
+	reqReset, _ := http.NewRequest(http.MethodPut, "/api/v1/admin/users/u-member/role", bytes.NewReader(bodyMem))
+	reqReset.Header.Set("Content-Type", "application/json")
+	reqReset.Header.Set("X-User-ID", "u-super")
+	reqReset.Header.Set("X-User-Role", "superadmin")
+	recReset := httptest.NewRecorder()
+	router.ServeHTTP(recReset, reqReset)
+	if recReset.Code != http.StatusOK {
+		t.Fatalf("expected 200 when superadmin resets role, got %d", recReset.Code)
+	}
+
 	reqEd, _ := http.NewRequest(http.MethodPut, "/api/v1/admin/users/u-member/role", bytes.NewReader(bodyEd))
 	reqEd.Header.Set("Content-Type", "application/json")
 	reqEd.Header.Set("X-User-ID", "u-admin")
@@ -194,7 +244,54 @@ func TestUserRoutes_AdminUsersAndRoleEscalationGuard(t *testing.T) {
 	recEd := httptest.NewRecorder()
 	router.ServeHTTP(recEd, reqEd)
 	if recEd.Code != http.StatusOK {
-		t.Fatalf("expected 200 when admin assigns editor, got %d", recEd.Code)
+		t.Fatalf("expected 200 when admin assigns editor to member, got %d", recEd.Code)
+	}
+}
+
+func TestUserRoutes_AuditLogAndRequireRoleMiddleware(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repo := newMockUserRepository()
+	repo.users["u-member"] = &user.User{ID: "u-member", Username: "student01", Role: "member"}
+	auditRepo := &stubUserAuditRepo{}
+	auditSvc := audit.NewService(auditRepo)
+	handler := user.NewAdminHandler(user.NewAdminService(repo), &stubStorageProvider{}).SetAuditService(auditSvc)
+
+	engine := gin.New()
+	api := engine.Group("/api/v1")
+	authMW := func(c *gin.Context) {
+		c.Set("user_id", c.GetHeader("X-User-ID"))
+		c.Set("username", "superadmin")
+		c.Set("user_role", c.GetHeader("X-User-Role"))
+		c.Set("role", c.GetHeader("X-User-Role"))
+		c.Next()
+	}
+	user.RegisterRoutes(api, handler, authMW)
+	api.GET("/restricted", authMW, user.RequireRole(nil, "admin"), func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+
+	// UpdateUserRole records audit log
+	req, _ := http.NewRequest(http.MethodPut, "/api/v1/admin/users/u-member/role", strings.NewReader(`{"role":"staff"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-User-ID", "u-super")
+	req.Header.Set("X-User-Role", "superadmin")
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if len(auditRepo.logs) != 1 || auditRepo.logs[0].EntityType != "user" || auditRepo.logs[0].Detail != "member -> staff" {
+		t.Fatalf("unexpected audit logs: %#v", auditRepo.logs)
+	}
+
+	// user.RequireRole blocks unauthorized roles (fail-closed)
+	reqDeny, _ := http.NewRequest(http.MethodGet, "/api/v1/restricted", nil)
+	reqDeny.Header.Set("X-User-ID", "u-member")
+	reqDeny.Header.Set("X-User-Role", "member")
+	recDeny := httptest.NewRecorder()
+	engine.ServeHTTP(recDeny, reqDeny)
+	if recDeny.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 from user.RequireRole, got %d", recDeny.Code)
 	}
 }
 
