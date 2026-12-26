@@ -271,6 +271,10 @@ func (h *Handler) Get(c *gin.Context) {
 		}
 	}
 
+	if userCtx.ID != "" {
+		item.IsBookmarked = h.service.IsBookmarked(c.Request.Context(), userCtx.ID, item.ID)
+	}
+
 	item.Success = true
 	if isAdminRoute {
 		c.JSON(http.StatusOK, gin.H{
@@ -528,6 +532,9 @@ func (h *Handler) List(c *gin.Context) {
 		_ = c.Error(err)
 		return
 	}
+	if userCtx.ID != "" {
+		h.service.AttachBookmarkState(c.Request.Context(), userCtx.ID, result.Articles)
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -690,6 +697,53 @@ func (h *Handler) ListCategories(c *gin.Context) {
 		"success": true,
 		"data":    items,
 	})
+}
+
+// ListBookmarks handles GET /api/articles/bookmarks
+func (h *Handler) ListBookmarks(c *gin.Context) {
+	userID := getUserContext(c).ID
+	if userID == "" {
+		writeError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+		return
+	}
+	items, err := h.service.ListBookmarks(c.Request.Context(), userID)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": items})
+}
+
+// AddBookmark handles POST /api/articles/:id/bookmark
+func (h *Handler) AddBookmark(c *gin.Context) {
+	userID := getUserContext(c).ID
+	if userID == "" {
+		writeError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+		return
+	}
+	if err := h.service.AddBookmark(c.Request.Context(), userID, c.Param("id")); err != nil {
+		if errors.Is(err, ErrArticleNotFound) {
+			writeError(c, http.StatusNotFound, "not_found", "article not found")
+			return
+		}
+		_ = c.Error(err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "bookmarked"})
+}
+
+// RemoveBookmark handles DELETE /api/articles/:id/bookmark
+func (h *Handler) RemoveBookmark(c *gin.Context) {
+	userID := getUserContext(c).ID
+	if userID == "" {
+		writeError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+		return
+	}
+	if err := h.service.RemoveBookmark(c.Request.Context(), userID, c.Param("id")); err != nil {
+		_ = c.Error(err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "bookmark removed"})
 }
 
 func writeError(c *gin.Context, status int, code, message string) {

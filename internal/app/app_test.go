@@ -19,7 +19,7 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 	}
 	for _, prefix := range []string{"/api", "/api/v1"} {
 		for _, route := range []struct{ method, path string }{
-			{"POST", "/auth/firebase"}, {"GET", "/articles"}, {"GET", "/articles/:id"}, {"POST", "/articles/:id/views"},
+			{"POST", "/auth/firebase"}, {"GET", "/articles"}, {"GET", "/articles/bookmarks"}, {"GET", "/articles/:id"}, {"POST", "/articles/:id/bookmark"}, {"DELETE", "/articles/:id/bookmark"}, {"POST", "/articles/:id/views"},
 			{"POST", "/contacts"}, {"GET", "/faqs"}, {"GET", "/admin/faqs"}, {"PUT", "/admin/faqs/:id"}, {"DELETE", "/admin/faqs/:id"},
 			{"GET", "/admin/contacts"}, {"GET", "/admin/contacts/:id"}, {"PUT", "/admin/contacts/:id"}, {"PATCH", "/admin/contacts/:id/status"}, {"DELETE", "/admin/contacts/:id"},
 			{"GET", "/departments"}, {"GET", "/professors"}, {"GET", "/professors/filters"}, {"GET", "/professors/:id"},
@@ -55,7 +55,7 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 			"/admin/banners", "/admin/events", "/admin/about",
 			"/dashboard/overview", "/dashboard/traffic", "/dashboard/categories", "/dashboard/export",
 			"/activities",
-			"/user/pdpa", "/credit-tracking/profile", "/credit-tracking/subjects", "/internships/bookmarks", "/documents/bookmarks",
+			"/user/pdpa", "/credit-tracking/profile", "/credit-tracking/subjects", "/internships/bookmarks", "/documents/bookmarks", "/articles/bookmarks",
 		} {
 			request := httptest.NewRequest(http.MethodGet, prefix+path, nil)
 			request.Header.Set("X-User-Role", "editor")

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var (
@@ -64,6 +65,13 @@ type Repository interface {
 	// Activity Logs
 	CreateActivityLog(ctx context.Context, log *ActivityLog) error
 	ListActivityLogs(ctx context.Context, articleID string) ([]ActivityLog, error)
+
+	// Bookmarks
+	ListUserBookmarkIDs(ctx context.Context, userID string) ([]string, error)
+	IsBookmarked(ctx context.Context, userID string, articleID string) (bool, error)
+	ListBookmarkedArticles(ctx context.Context, userID string) ([]Article, error)
+	AddBookmark(ctx context.Context, userID string, articleID string) error
+	RemoveBookmark(ctx context.Context, userID string, articleID string) error
 }
 
 type GormRepository struct {
@@ -424,6 +432,62 @@ func (r *GormRepository) ListActivityLogs(ctx context.Context, articleID string)
 		return nil, fmt.Errorf("list activity logs: %w", err)
 	}
 	return logs, nil
+}
+
+// Bookmark methods
+
+func (r *GormRepository) ListUserBookmarkIDs(ctx context.Context, userID string) ([]string, error) {
+	var ids []string
+	err := r.db.WithContext(ctx).
+		Model(&ArticleBookmark{}).
+		Where("user_id = ?", userID).
+		Pluck("article_id", &ids).Error
+	return ids, err
+}
+
+func (r *GormRepository) IsBookmarked(ctx context.Context, userID string, articleID string) (bool, error) {
+	var count int64
+	err := r.db.WithContext(ctx).
+		Model(&ArticleBookmark{}).
+		Where("user_id = ? AND article_id = ?", userID, articleID).
+		Count(&count).Error
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+func (r *GormRepository) ListBookmarkedArticles(ctx context.Context, userID string) ([]Article, error) {
+	var items []Article
+	err := r.db.WithContext(ctx).
+		Omit("content").
+		Joins("JOIN article_bookmarks ON article_bookmarks.article_id = articles.id").
+		Where("article_bookmarks.user_id = ? AND articles.deleted_at IS NULL AND articles.status = ? AND articles.visibility = ?", userID, StatusPublished, VisibilityPublic).
+		Order("article_bookmarks.created_at DESC").
+		Find(&items).Error
+	if err != nil {
+		return nil, fmt.Errorf("list bookmarked articles: %w", err)
+	}
+	for i := range items {
+		items[i].PopulateLabels()
+		items[i].IsBookmarked = true
+	}
+	return items, nil
+}
+
+func (r *GormRepository) AddBookmark(ctx context.Context, userID string, articleID string) error {
+	bookmark := &ArticleBookmark{
+		UserID:    userID,
+		ArticleID: articleID,
+		CreatedAt: time.Now().UTC(),
+	}
+	return r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(bookmark).Error
+}
+
+func (r *GormRepository) RemoveBookmark(ctx context.Context, userID string, articleID string) error {
+	return r.db.WithContext(ctx).
+		Where("user_id = ? AND article_id = ?", userID, articleID).
+		Delete(&ArticleBookmark{}).Error
 }
 
 func buildSortClause(sortBy, order string) string {

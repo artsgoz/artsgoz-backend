@@ -726,6 +726,72 @@ func (s *Service) ListCategories(ctx context.Context) ([]Category, error) {
 	return s.repository.ListCategories(ctx)
 }
 
+func (s *Service) ListBookmarks(ctx context.Context, userID string) ([]Article, error) {
+	items, err := s.repository.ListBookmarkedArticles(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		return []Article{}, nil
+	}
+	return items, nil
+}
+
+func (s *Service) AddBookmark(ctx context.Context, userID string, idOrSlug string) error {
+	item, err := s.Get(ctx, idOrSlug)
+	if err != nil {
+		return err
+	}
+	if item.Status != StatusPublished || item.Visibility == VisibilityPrivate {
+		return ErrArticleNotFound
+	}
+	return s.repository.AddBookmark(ctx, userID, item.ID)
+}
+
+func (s *Service) RemoveBookmark(ctx context.Context, userID string, idOrSlug string) error {
+	clean := strings.TrimSpace(idOrSlug)
+	if clean == "" {
+		return ErrArticleNotFound
+	}
+	articleID := clean
+	if _, err := uuid.Parse(clean); err != nil {
+		item, getErr := s.repository.GetBySlug(ctx, clean)
+		if getErr != nil {
+			if errors.Is(getErr, ErrArticleNotFound) {
+				return nil
+			}
+			return getErr
+		}
+		articleID = item.ID
+	}
+	return s.repository.RemoveBookmark(ctx, userID, articleID)
+}
+
+func (s *Service) AttachBookmarkState(ctx context.Context, userID string, articles []Article) {
+	if strings.TrimSpace(userID) == "" || len(articles) == 0 {
+		return
+	}
+	ids, err := s.repository.ListUserBookmarkIDs(ctx, userID)
+	if err != nil {
+		return
+	}
+	bookmarked := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		bookmarked[id] = true
+	}
+	for i := range articles {
+		articles[i].IsBookmarked = bookmarked[articles[i].ID]
+	}
+}
+
+func (s *Service) IsBookmarked(ctx context.Context, userID string, articleID string) bool {
+	if strings.TrimSpace(userID) == "" || strings.TrimSpace(articleID) == "" {
+		return false
+	}
+	ok, err := s.repository.IsBookmarked(ctx, userID, articleID)
+	return err == nil && ok
+}
+
 func (s *Service) ensureUniqueCategorySlug(ctx context.Context, baseSlug string, excludeID string) (string, error) {
 	slug := baseSlug
 	if slug == "" {

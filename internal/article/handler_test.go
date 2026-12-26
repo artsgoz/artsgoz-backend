@@ -2,6 +2,7 @@ package article
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -500,5 +501,128 @@ func TestHandler_FootnotesLifecycle(t *testing.T) {
 	_ = json.Unmarshal(recPutClear.Body.Bytes(), &putClearRes)
 	if putClearRes.Data.Footnotes == nil || len(putClearRes.Data.Footnotes) != 0 {
 		t.Fatalf("expected cleared empty footnotes, got %#v", putClearRes.Data.Footnotes)
+	}
+}
+
+func TestHandler_ArticleBookmarks(t *testing.T) {
+	t.Parallel()
+
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	repo := newArticleRepoStub()
+	svc := NewService(repo)
+	handler := NewHandler(svc)
+
+	authMW := func(c *gin.Context) {
+		uid := c.GetHeader("X-User-ID")
+		if uid == "" {
+			c.AbortWithStatus(http.StatusUnauthorized)
+			return
+		}
+		c.Set("user_id", uid)
+		c.Set("username", "tester")
+		c.Set("user_role", c.GetHeader("X-User-Role"))
+		c.Next()
+	}
+	optMW := func(c *gin.Context) {
+		if uid := c.GetHeader("X-User-ID"); uid != "" {
+			c.Set("user_id", uid)
+			c.Set("username", "tester")
+			c.Set("user_role", c.GetHeader("X-User-Role"))
+		}
+		c.Next()
+	}
+
+	api := engine.Group("/api")
+	RegisterRoutesWithOptions(api, handler, RouteOptions{
+		RequireAuth:    authMW,
+		OptionalAuth:   optMW,
+		CMSMiddlewares: []gin.HandlerFunc{authMW},
+	})
+
+	// Create published article -> triggers audit log
+	createBody, _ := json.Marshal(map[string]any{
+		"title":   "Bookmarked Article",
+		"content": "Content body",
+		"status":  "published",
+	})
+	reqCreate, _ := http.NewRequest(http.MethodPost, "/api/admin/articles", bytes.NewReader(createBody))
+	reqCreate.Header.Set("Content-Type", "application/json")
+	reqCreate.Header.Set("X-User-ID", "admin-1")
+	reqCreate.Header.Set("X-User-Role", "editor")
+	recCreate := httptest.NewRecorder()
+	engine.ServeHTTP(recCreate, reqCreate)
+	if recCreate.Code != http.StatusCreated {
+		t.Fatalf("create expected 201, got %d: %s", recCreate.Code, recCreate.Body.String())
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(recCreate.Body.Bytes(), &created)
+
+	// Draft article cannot be bookmarked
+	draft, _ := svc.Create(context.Background(), CreateArticleInput{
+		Title:   "Draft Article",
+		Content: "Draft content",
+		Status:  "draft",
+	})
+
+	// Bookmark published article
+	reqBM, _ := http.NewRequest(http.MethodPost, "/api/articles/"+created.ID+"/bookmark", nil)
+	reqBM.Header.Set("X-User-ID", "student-1")
+	reqBM.Header.Set("X-User-Role", "member")
+	recBM := httptest.NewRecorder()
+	engine.ServeHTTP(recBM, reqBM)
+	if recBM.Code != http.StatusOK {
+		t.Fatalf("bookmark expected 200, got %d: %s", recBM.Code, recBM.Body.String())
+	}
+
+	// Bookmark draft article -> 404
+	reqBMDraft, _ := http.NewRequest(http.MethodPost, "/api/articles/"+draft.ID+"/bookmark", nil)
+	reqBMDraft.Header.Set("X-User-ID", "student-1")
+	reqBMDraft.Header.Set("X-User-Role", "member")
+	recBMDraft := httptest.NewRecorder()
+	engine.ServeHTTP(recBMDraft, reqBMDraft)
+	if recBMDraft.Code != http.StatusNotFound {
+		t.Fatalf("bookmark draft expected 404, got %d", recBMDraft.Code)
+	}
+
+	// List bookmarks returns saved article with is_bookmarked=true
+	reqList, _ := http.NewRequest(http.MethodGet, "/api/articles/bookmarks", nil)
+	reqList.Header.Set("X-User-ID", "student-1")
+	reqList.Header.Set("X-User-Role", "member")
+	recList := httptest.NewRecorder()
+	engine.ServeHTTP(recList, reqList)
+	if recList.Code != http.StatusOK {
+		t.Fatalf("list bookmarks expected 200, got %d", recList.Code)
+	}
+	var listRes struct {
+		Data []Article `json:"data"`
+	}
+	_ = json.Unmarshal(recList.Body.Bytes(), &listRes)
+	if len(listRes.Data) != 1 || listRes.Data[0].ID != created.ID || !listRes.Data[0].IsBookmarked {
+		t.Fatalf("unexpected bookmarks: %#v", listRes.Data)
+	}
+
+	// GET /api/articles/:id includes is_bookmarked=true for student-1
+	reqGet, _ := http.NewRequest(http.MethodGet, "/api/articles/"+created.ID, nil)
+	reqGet.Header.Set("X-User-ID", "student-1")
+	reqGet.Header.Set("X-User-Role", "member")
+	recGet := httptest.NewRecorder()
+	engine.ServeHTTP(recGet, reqGet)
+	var got Article
+	_ = json.Unmarshal(recGet.Body.Bytes(), &got)
+	if !got.IsBookmarked {
+		t.Fatalf("expected is_bookmarked=true on GET /articles/:id")
+	}
+
+	// Remove bookmark
+	reqDel, _ := http.NewRequest(http.MethodDelete, "/api/articles/"+created.ID+"/bookmark", nil)
+	reqDel.Header.Set("X-User-ID", "student-1")
+	reqDel.Header.Set("X-User-Role", "member")
+	recDel := httptest.NewRecorder()
+	engine.ServeHTTP(recDel, reqDel)
+	if recDel.Code != http.StatusOK {
+		t.Fatalf("remove bookmark expected 200, got %d", recDel.Code)
 	}
 }

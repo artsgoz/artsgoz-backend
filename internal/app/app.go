@@ -178,7 +178,11 @@ func RegisterRoutesWithStorage(engine *gin.Engine, db *gorm.DB, firebaseClient a
 		api := engine.Group(prefix)
 		auth.Register(api, authService)
 		user.RegisterRoutes(api, userHandler, requireAuth)
-		article.RegisterRoutes(api, articleHandler, requireAuth, cmsRoles)
+		article.RegisterRoutesWithOptions(api, articleHandler, article.RouteOptions{
+			RequireAuth:    requireAuth,
+			OptionalAuth:   optionalAuth,
+			CMSMiddlewares: []gin.HandlerFunc{requireAuth, cmsRoles},
+		})
 		media.RegisterRoutes(api.Group("", requireAuth, cmsRoles), mediaHandler)
 		activity.RegisterRoutes(api.Group("", requireAuth, adminRoles), activityHandler)
 		comment.RegisterRoutes(api, commentHandler, comment.RouteOptions{
