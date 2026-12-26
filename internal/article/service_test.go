@@ -16,6 +16,7 @@ type articleRepoStub struct {
 	categories   map[string]*Category
 	catSlugMap   map[string]string // slug -> id
 	activityLogs []ActivityLog
+	bookmarks    map[string]map[string]bool // userID -> articleID -> true
 }
 
 func newArticleRepoStub() *articleRepoStub {
@@ -25,6 +26,7 @@ func newArticleRepoStub() *articleRepoStub {
 		categories:   make(map[string]*Category),
 		catSlugMap:   make(map[string]string),
 		activityLogs: make([]ActivityLog, 0),
+		bookmarks:    make(map[string]map[string]bool),
 	}
 }
 
@@ -295,6 +297,56 @@ func (r *articleRepoStub) CreateActivityLog(_ context.Context, log *ActivityLog)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.activityLogs = append(r.activityLogs, *log)
+	return nil
+}
+
+func (r *articleRepoStub) ListUserBookmarkIDs(_ context.Context, userID string) ([]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var ids []string
+	for aid := range r.bookmarks[userID] {
+		ids = append(ids, aid)
+	}
+	return ids, nil
+}
+
+func (r *articleRepoStub) IsBookmarked(_ context.Context, userID string, articleID string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.bookmarks[userID][articleID], nil
+}
+
+func (r *articleRepoStub) ListBookmarkedArticles(_ context.Context, userID string) ([]Article, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []Article
+	for aid := range r.bookmarks[userID] {
+		if a, ok := r.articles[aid]; ok && a.Status == StatusPublished && a.Visibility != VisibilityPrivate {
+			cp := *a
+			cp.PopulateLabels()
+			cp.IsBookmarked = true
+			out = append(out, cp)
+		}
+	}
+	return out, nil
+}
+
+func (r *articleRepoStub) AddBookmark(_ context.Context, userID string, articleID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.bookmarks[userID] == nil {
+		r.bookmarks[userID] = make(map[string]bool)
+	}
+	r.bookmarks[userID][articleID] = true
+	return nil
+}
+
+func (r *articleRepoStub) RemoveBookmark(_ context.Context, userID string, articleID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.bookmarks[userID] != nil {
+		delete(r.bookmarks[userID], articleID)
+	}
 	return nil
 }
 
