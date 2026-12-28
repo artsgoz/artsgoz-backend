@@ -22,7 +22,7 @@ var (
 
 func isCMSRole(role string) bool {
 	r := strings.ToLower(strings.TrimSpace(role))
-	return r == "writer" || r == "editor" || r == "superadmin" || r == "admin"
+	return r == "writer" || r == "staff" || r == "editor" || r == "superadmin" || r == "admin"
 }
 
 type CreateArticleInput struct {
@@ -54,6 +54,7 @@ type CreateArticleInput struct {
 	MetaDescription    string         `json:"meta_description"`
 	SEOMetaDescription string         `json:"seo_meta_description"`
 	References         []string       `json:"references"`
+	Footnotes          []string       `json:"footnotes"`
 	User               UserContext    `json:"-"`
 }
 
@@ -86,6 +87,7 @@ type UpdateArticleInput struct {
 	MetaDescription    *string        `json:"meta_description"`
 	SEOMetaDescription *string        `json:"seo_meta_description"`
 	References         []string       `json:"references"`
+	Footnotes          []string       `json:"footnotes"`
 	User               UserContext    `json:"-"`
 }
 
@@ -133,7 +135,7 @@ func (s *Service) Create(ctx context.Context, input CreateArticleInput) (*Articl
 		return nil, ErrInvalidTitle
 	}
 
-	content := strings.TrimSpace(input.Content)
+	content := SanitizeHTML(input.Content)
 	if content == "" {
 		return nil, ErrInvalidContent
 	}
@@ -218,6 +220,10 @@ func (s *Service) Create(ctx context.Context, input CreateArticleInput) (*Articl
 	if references == nil {
 		references = []string{}
 	}
+	footnotes := input.Footnotes
+	if footnotes == nil {
+		footnotes = []string{}
+	}
 
 	// Resolve meta description
 	metaDesc := strings.TrimSpace(input.MetaDescription)
@@ -263,6 +269,7 @@ func (s *Service) Create(ctx context.Context, input CreateArticleInput) (*Articl
 		SEOMetaDescription: metaDesc,
 		ViewsCount:         0,
 		References:         references,
+		Footnotes:          footnotes,
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}
@@ -330,7 +337,7 @@ func (s *Service) Update(ctx context.Context, id string, input UpdateArticleInpu
 	}
 
 	if input.Content != nil {
-		content := strings.TrimSpace(*input.Content)
+		content := SanitizeHTML(*input.Content)
 		if content == "" {
 			return nil, ErrInvalidContent
 		}
@@ -447,6 +454,9 @@ func (s *Service) Update(ctx context.Context, id string, input UpdateArticleInpu
 
 	if input.References != nil {
 		item.References = input.References
+	}
+	if input.Footnotes != nil {
+		item.Footnotes = input.Footnotes
 	}
 
 	if input.Status != nil {
@@ -714,6 +724,72 @@ func (s *Service) DeleteCategory(ctx context.Context, id string) error {
 
 func (s *Service) ListCategories(ctx context.Context) ([]Category, error) {
 	return s.repository.ListCategories(ctx)
+}
+
+func (s *Service) ListBookmarks(ctx context.Context, userID string) ([]Article, error) {
+	items, err := s.repository.ListBookmarkedArticles(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		return []Article{}, nil
+	}
+	return items, nil
+}
+
+func (s *Service) AddBookmark(ctx context.Context, userID string, idOrSlug string) error {
+	item, err := s.Get(ctx, idOrSlug)
+	if err != nil {
+		return err
+	}
+	if item.Status != StatusPublished || item.Visibility == VisibilityPrivate {
+		return ErrArticleNotFound
+	}
+	return s.repository.AddBookmark(ctx, userID, item.ID)
+}
+
+func (s *Service) RemoveBookmark(ctx context.Context, userID string, idOrSlug string) error {
+	clean := strings.TrimSpace(idOrSlug)
+	if clean == "" {
+		return ErrArticleNotFound
+	}
+	articleID := clean
+	if _, err := uuid.Parse(clean); err != nil {
+		item, getErr := s.repository.GetBySlug(ctx, clean)
+		if getErr != nil {
+			if errors.Is(getErr, ErrArticleNotFound) {
+				return nil
+			}
+			return getErr
+		}
+		articleID = item.ID
+	}
+	return s.repository.RemoveBookmark(ctx, userID, articleID)
+}
+
+func (s *Service) AttachBookmarkState(ctx context.Context, userID string, articles []Article) {
+	if strings.TrimSpace(userID) == "" || len(articles) == 0 {
+		return
+	}
+	ids, err := s.repository.ListUserBookmarkIDs(ctx, userID)
+	if err != nil {
+		return
+	}
+	bookmarked := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		bookmarked[id] = true
+	}
+	for i := range articles {
+		articles[i].IsBookmarked = bookmarked[articles[i].ID]
+	}
+}
+
+func (s *Service) IsBookmarked(ctx context.Context, userID string, articleID string) bool {
+	if strings.TrimSpace(userID) == "" || strings.TrimSpace(articleID) == "" {
+		return false
+	}
+	ok, err := s.repository.IsBookmarked(ctx, userID, articleID)
+	return err == nil && ok
 }
 
 func (s *Service) ensureUniqueCategorySlug(ctx context.Context, baseSlug string, excludeID string) (string, error) {

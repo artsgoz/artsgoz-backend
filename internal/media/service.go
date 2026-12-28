@@ -27,8 +27,10 @@ var (
 )
 
 const (
-	MaxDimension = 1920
-	WebPQuality  = 80
+	MaxDimension   = 1920
+	WebPQuality    = 80
+	MaxUploadBytes = 15 * 1024 * 1024
+	MaxImagePixels = 40_000_000 // ~8000x5000 cap to prevent decompression-bomb OOM
 )
 
 type UploadResult struct {
@@ -53,8 +55,8 @@ func (s *Service) OptimizeAndUpload(ctx context.Context, reader io.Reader, origi
 		return nil, ErrEmptyFile
 	}
 
-	// Read full file content
-	data, err := io.ReadAll(reader)
+	// Read bounded file content
+	data, err := io.ReadAll(io.LimitReader(reader, MaxUploadBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read image: %w", err)
 	}
@@ -62,8 +64,20 @@ func (s *Service) OptimizeAndUpload(ctx context.Context, reader io.Reader, origi
 	if len(data) == 0 {
 		return nil, ErrEmptyFile
 	}
+	if len(data) > MaxUploadBytes {
+		return nil, ErrFileTooLarge
+	}
 
-	// 1. Decode original image
+	// 1. Inspect image dimensions before full pixel decode to prevent decompression bombs
+	imgCfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || imgCfg.Width <= 0 || imgCfg.Height <= 0 {
+		return nil, ErrInvalidImage
+	}
+	if int64(imgCfg.Width)*int64(imgCfg.Height) > MaxImagePixels {
+		return nil, ErrInvalidImage
+	}
+
+	// 2. Decode original image
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, ErrInvalidImage

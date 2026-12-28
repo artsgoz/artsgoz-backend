@@ -7,7 +7,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const maxUploadSize = 15 * 1024 * 1024 // 15MB
+const (
+	maxUploadSize     = 15 * 1024 * 1024 // 15MB
+	maxUploadBodySize = maxUploadSize + 1024*1024
+)
 
 type Handler struct {
 	service *Service
@@ -19,11 +22,22 @@ func NewHandler(service *Service) *Handler {
 
 // UploadImage handles POST /api/upload/image
 func (h *Handler) UploadImage(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadBodySize)
+
 	// 1. Try "file" field, fallback to "image"
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeError(c, http.StatusRequestEntityTooLarge, "file_too_large", "file size exceeds maximum limit of 15MB")
+			return
+		}
 		fileHeader, err = c.FormFile("image")
 		if err != nil {
+			if errors.As(err, &maxBytesErr) {
+				writeError(c, http.StatusRequestEntityTooLarge, "file_too_large", "file size exceeds maximum limit of 15MB")
+				return
+			}
 			writeError(c, http.StatusBadRequest, "invalid_request", "multipart form field 'file' or 'image' is required")
 			return
 		}
@@ -48,6 +62,10 @@ func (h *Handler) UploadImage(c *gin.Context) {
 	if err != nil {
 		if errors.Is(err, ErrInvalidImage) {
 			writeError(c, http.StatusBadRequest, "invalid_image", "unsupported or corrupt image format")
+			return
+		}
+		if errors.Is(err, ErrFileTooLarge) {
+			writeError(c, http.StatusRequestEntityTooLarge, "file_too_large", "file size exceeds maximum limit of 15MB")
 			return
 		}
 		if errors.Is(err, ErrEmptyFile) {
