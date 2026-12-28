@@ -790,3 +790,128 @@ func TestE2E_TC_SEC_003_ArticleContentSanitizesXSS(t *testing.T) {
 		t.Fatalf("[TC-SEC-003] expected safe HTML preserved, got %q", env.Data.Content)
 	}
 }
+
+// TC-SEC-004 [Regression - CNT-009]: Authenticated CMS/admin users calling public routes
+// must still only see published public articles, while admin routes return drafts/private articles.
+func TestE2E_TC_SEC_004_PublicRoutesHidePrivateAndDraftEvenForAdminToken(t *testing.T) {
+	router, svc := setupE2ETestRouter()
+
+	pubArticle, err := svc.Create(t.Context(), CreateArticleInput{
+		Title:      "บทความสาธารณะสำหรับหน้าบ้าน",
+		Content:    "<p>สาธารณะ</p>",
+		Status:     "published",
+		Visibility: "public",
+	})
+	if err != nil {
+		t.Fatalf("[TC-SEC-004] create public failed: %v", err)
+	}
+	privArticle, err := svc.Create(t.Context(), CreateArticleInput{
+		Title:      "บทความส่วนตัวเฉพาะแอดมิน",
+		Content:    "<p>ส่วนตัว</p>",
+		Status:     "published",
+		Visibility: "ส่วนตัว (เฉพาะแอดมิน)",
+	})
+	if err != nil {
+		t.Fatalf("[TC-SEC-004] create private failed: %v", err)
+	}
+	if privArticle.Visibility != VisibilityPrivate {
+		t.Fatalf("[TC-SEC-004] expected VisibilityPrivate for Thai admin-only label, got %q", privArticle.Visibility)
+	}
+	draftArticle, err := svc.Create(t.Context(), CreateArticleInput{
+		Title:      "บทความร่าง",
+		Content:    "<p>ร่าง</p>",
+		Status:     "draft",
+		Visibility: "public",
+	})
+	if err != nil {
+		t.Fatalf("[TC-SEC-004] create draft failed: %v", err)
+	}
+
+	// 1. Authenticated admin calling public GET /api/v1/articles -> only published public article
+	pubListReq, _ := http.NewRequest(http.MethodGet, "/api/v1/articles", nil)
+	pubListReq.Header.Set("X-User-ID", "admin-1")
+	pubListReq.Header.Set("X-User-Role", "admin")
+	pubListRec := httptest.NewRecorder()
+	router.ServeHTTP(pubListRec, pubListReq)
+	if pubListRec.Code != http.StatusOK {
+		t.Fatalf("[TC-SEC-004] public list expected 200, got %d", pubListRec.Code)
+	}
+	var pubListRes struct {
+		Data []Article `json:"data"`
+	}
+	if err := json.Unmarshal(pubListRec.Body.Bytes(), &pubListRes); err != nil {
+		t.Fatalf("[TC-SEC-004] unmarshal public list: %v", err)
+	}
+	if len(pubListRes.Data) != 1 || pubListRes.Data[0].ID != pubArticle.ID {
+		t.Fatalf("[TC-SEC-004] expected only public article on public feed for admin user, got %+v", pubListRes.Data)
+	}
+
+	// 2. Authenticated admin calling public GET /api/v1/articles/:slug for private & draft -> 404
+	for _, hidden := range []*Article{privArticle, draftArticle} {
+		req, _ := http.NewRequest(http.MethodGet, "/api/v1/articles/"+hidden.Slug, nil)
+		req.Header.Set("X-User-ID", "admin-1")
+		req.Header.Set("X-User-Role", "admin")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("[TC-SEC-004] expected 404 on public detail for %q (%s/%s) even with admin token, got %d",
+				hidden.Title, hidden.Status, hidden.Visibility, rec.Code)
+		}
+	}
+
+	// 3. Authenticated admin calling admin GET /api/v1/admin/articles -> sees all 3 articles
+	adminListReq, _ := http.NewRequest(http.MethodGet, "/api/v1/admin/articles?status=all", nil)
+	adminListReq.Header.Set("X-User-ID", "admin-1")
+	adminListReq.Header.Set("X-User-Role", "admin")
+	adminListRec := httptest.NewRecorder()
+	router.ServeHTTP(adminListRec, adminListReq)
+	if adminListRec.Code != http.StatusOK {
+		t.Fatalf("[TC-SEC-004] admin list expected 200, got %d", adminListRec.Code)
+	}
+	var adminListRes struct {
+		Data []Article `json:"data"`
+	}
+	if err := json.Unmarshal(adminListRec.Body.Bytes(), &adminListRes); err != nil {
+		t.Fatalf("[TC-SEC-004] unmarshal admin list: %v", err)
+	}
+	if len(adminListRes.Data) != 3 {
+		t.Fatalf("[TC-SEC-004] expected all 3 articles on admin list, got %d", len(adminListRes.Data))
+	}
+
+	// 4. Authenticated admin calling admin GET /api/v1/admin/articles/:id for private article -> 200
+	adminDetailReq, _ := http.NewRequest(http.MethodGet, "/api/v1/admin/articles/"+privArticle.ID, nil)
+	adminDetailReq.Header.Set("X-User-ID", "admin-1")
+	adminDetailReq.Header.Set("X-User-Role", "admin")
+	adminDetailRec := httptest.NewRecorder()
+	router.ServeHTTP(adminDetailRec, adminDetailReq)
+	if adminDetailRec.Code != http.StatusOK {
+		t.Fatalf("[TC-SEC-004] expected 200 on admin detail for private article, got %d", adminDetailRec.Code)
+	}
+}
+
+func TestParseVisibility_Variants(t *testing.T) {
+	t.Parallel()
+
+	privateInputs := []string{
+		"private",
+		"PRIVATE",
+		"ส่วนตัว",
+		"ส่วนตัว (เฉพาะแอดมิน)",
+		"ส่วนตัว(เฉพาะแอดมิน)",
+		"เฉพาะแอดมิน",
+		"admin_only",
+		"hidden",
+	}
+	for _, in := range privateInputs {
+		if got := ParseVisibility(in); got != VisibilityPrivate {
+			t.Errorf("ParseVisibility(%q) = %q, want %q", in, got, VisibilityPrivate)
+		}
+	}
+
+	publicInputs := []string{"", "public", "สาธารณะ", "PUBLIC"}
+	for _, in := range publicInputs {
+		if got := ParseVisibility(in); got != VisibilityPublic {
+			t.Errorf("ParseVisibility(%q) = %q, want %q", in, got, VisibilityPublic)
+		}
+	}
+}

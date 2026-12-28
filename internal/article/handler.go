@@ -263,8 +263,9 @@ func (h *Handler) Get(c *gin.Context) {
 
 	isAdminRoute := strings.Contains(c.Request.URL.Path, "/admin")
 	userCtx := getUserContext(c)
-	isCMS := userCtx.Role != "" && isCMSRole(userCtx.Role)
-	if !isAdminRoute && !isCMS {
+	// Public routes must always enforce published + public visibility even when
+	// OptionalAuth authenticates a CMS/admin user for bookmark state.
+	if !isAdminRoute {
 		if item.Status != StatusPublished || item.Visibility == VisibilityPrivate {
 			writeError(c, http.StatusNotFound, "not_found", "article not found")
 			return
@@ -501,14 +502,16 @@ func (h *Handler) List(c *gin.Context) {
 
 	isAdminRoute := strings.Contains(c.Request.URL.Path, "/admin")
 	userCtx := getUserContext(c)
-	isCMS := userCtx.Role != "" && isCMSRole(userCtx.Role)
 
 	requestedStatus := c.Query("status")
 	requestedVisibility := ""
 	omitContent := false
-	if !isAdminRoute && !isCMS {
+	// Public routes must always enforce published + public visibility even when
+	// OptionalAuth authenticates a CMS/admin user for bookmark state.
+	if !isAdminRoute {
 		requestedStatus = string(StatusPublished)
 		requestedVisibility = string(VisibilityPublic)
+		includeDeleted = false
 		omitContent = c.Query("include_content") != "true"
 	}
 

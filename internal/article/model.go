@@ -207,9 +207,12 @@ func ParseStatus(s string) Status {
 func ParseVisibility(v string) Visibility {
 	clean := strings.ToLower(strings.TrimSpace(v))
 	switch clean {
-	case "private", "ส่วนตัว":
+	case "private", "ส่วนตัว", "ส่วนตัว (เฉพาะแอดมิน)", "ส่วนตัว(เฉพาะแอดมิน)", "เฉพาะแอดมิน", "admin_only", "hidden":
 		return VisibilityPrivate
 	default:
+		if strings.HasPrefix(clean, "ส่วนตัว") || strings.Contains(clean, "เฉพาะแอดมิน") {
+			return VisibilityPrivate
+		}
 		return VisibilityPublic
 	}
 }
