@@ -58,6 +58,7 @@ type createArticleRequest struct {
 	MetaDescription    string      `json:"meta_description"`
 	SEOMetaDescription string      `json:"seo_meta_description"`
 	References         []string    `json:"references"`
+	Footnotes          []string    `json:"footnotes"`
 }
 
 type updateArticleRequest struct {
@@ -87,6 +88,7 @@ type updateArticleRequest struct {
 	MetaDescription    *string     `json:"meta_description"`
 	SEOMetaDescription *string     `json:"seo_meta_description"`
 	References         []string    `json:"references"`
+	Footnotes          []string    `json:"footnotes"`
 }
 
 func parseCategories(raw interface{}) ([]string, []CategoryItem, error) {
@@ -213,6 +215,7 @@ func (h *Handler) Create(c *gin.Context) {
 		MetaDescription:    req.MetaDescription,
 		SEOMetaDescription: req.SEOMetaDescription,
 		References:         req.References,
+		Footnotes:          req.Footnotes,
 		User:               userCtx,
 	})
 	if err != nil {
@@ -260,12 +263,17 @@ func (h *Handler) Get(c *gin.Context) {
 
 	isAdminRoute := strings.Contains(c.Request.URL.Path, "/admin")
 	userCtx := getUserContext(c)
-	isCMS := userCtx.Role != "" && isCMSRole(userCtx.Role)
-	if !isAdminRoute && !isCMS {
-		if item.Status != StatusPublished {
+	// Public routes must always enforce published + public visibility even when
+	// OptionalAuth authenticates a CMS/admin user for bookmark state.
+	if !isAdminRoute {
+		if item.Status != StatusPublished || item.Visibility == VisibilityPrivate {
 			writeError(c, http.StatusNotFound, "not_found", "article not found")
 			return
 		}
+	}
+
+	if userCtx.ID != "" {
+		item.IsBookmarked = h.service.IsBookmarked(c.Request.Context(), userCtx.ID, item.ID)
 	}
 
 	item.Success = true
@@ -352,6 +360,7 @@ func (h *Handler) Update(c *gin.Context) {
 		MetaDescription:    req.MetaDescription,
 		SEOMetaDescription: req.SEOMetaDescription,
 		References:         req.References,
+		Footnotes:          req.Footnotes,
 		User:               userCtx,
 	})
 	if err != nil {
@@ -493,16 +502,23 @@ func (h *Handler) List(c *gin.Context) {
 
 	isAdminRoute := strings.Contains(c.Request.URL.Path, "/admin")
 	userCtx := getUserContext(c)
-	isCMS := userCtx.Role != "" && isCMSRole(userCtx.Role)
 
 	requestedStatus := c.Query("status")
-	if !isAdminRoute && !isCMS {
+	requestedVisibility := ""
+	omitContent := false
+	// Public routes must always enforce published + public visibility even when
+	// OptionalAuth authenticates a CMS/admin user for bookmark state.
+	if !isAdminRoute {
 		requestedStatus = string(StatusPublished)
+		requestedVisibility = string(VisibilityPublic)
+		includeDeleted = false
+		omitContent = c.Query("include_content") != "true"
 	}
 
 	params := ListParams{
 		Search:         search,
 		Status:         requestedStatus,
+		Visibility:     requestedVisibility,
 		Category:       c.Query("category"),
 		CategoryID:     c.Query("category_id"),
 		Author:         c.Query("author"),
@@ -511,12 +527,16 @@ func (h *Handler) List(c *gin.Context) {
 		Page:           page,
 		PageSize:       pageSize,
 		IncludeDeleted: includeDeleted,
+		OmitContent:    omitContent,
 	}
 
 	result, err := h.service.List(c.Request.Context(), params)
 	if err != nil {
 		_ = c.Error(err)
 		return
+	}
+	if userCtx.ID != "" {
+		h.service.AttachBookmarkState(c.Request.Context(), userCtx.ID, result.Articles)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -552,6 +572,12 @@ func (h *Handler) IncrementViews(c *gin.Context) {
 
 // ListActivityLogs handles GET /api/v1/admin/articles/:id/logs
 func (h *Handler) ListActivityLogs(c *gin.Context) {
+	userCtx := getUserContext(c)
+	if userCtx.Role == "" || !isCMSRole(userCtx.Role) {
+		writeError(c, http.StatusForbidden, "forbidden", "forbidden: cms access required")
+		return
+	}
+
 	id := c.Param("id")
 	logs, err := h.service.ListActivityLogs(c.Request.Context(), id)
 	if err != nil {
@@ -674,6 +700,53 @@ func (h *Handler) ListCategories(c *gin.Context) {
 		"success": true,
 		"data":    items,
 	})
+}
+
+// ListBookmarks handles GET /api/articles/bookmarks
+func (h *Handler) ListBookmarks(c *gin.Context) {
+	userID := getUserContext(c).ID
+	if userID == "" {
+		writeError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+		return
+	}
+	items, err := h.service.ListBookmarks(c.Request.Context(), userID)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": items})
+}
+
+// AddBookmark handles POST /api/articles/:id/bookmark
+func (h *Handler) AddBookmark(c *gin.Context) {
+	userID := getUserContext(c).ID
+	if userID == "" {
+		writeError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+		return
+	}
+	if err := h.service.AddBookmark(c.Request.Context(), userID, c.Param("id")); err != nil {
+		if errors.Is(err, ErrArticleNotFound) {
+			writeError(c, http.StatusNotFound, "not_found", "article not found")
+			return
+		}
+		_ = c.Error(err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "bookmarked"})
+}
+
+// RemoveBookmark handles DELETE /api/articles/:id/bookmark
+func (h *Handler) RemoveBookmark(c *gin.Context) {
+	userID := getUserContext(c).ID
+	if userID == "" {
+		writeError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+		return
+	}
+	if err := h.service.RemoveBookmark(c.Request.Context(), userID, c.Param("id")); err != nil {
+		_ = c.Error(err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "bookmark removed"})
 }
 
 func writeError(c *gin.Context, status int, code, message string) {

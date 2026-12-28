@@ -19,7 +19,7 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 	}
 	for _, prefix := range []string{"/api", "/api/v1"} {
 		for _, route := range []struct{ method, path string }{
-			{"POST", "/auth/firebase"}, {"GET", "/articles"}, {"GET", "/articles/:id"}, {"POST", "/articles/:id/views"},
+			{"POST", "/auth/firebase"}, {"GET", "/articles"}, {"GET", "/articles/bookmarks"}, {"GET", "/articles/:id"}, {"POST", "/articles/:id/bookmark"}, {"DELETE", "/articles/:id/bookmark"}, {"POST", "/articles/:id/views"},
 			{"POST", "/contacts"}, {"GET", "/faqs"}, {"GET", "/admin/faqs"}, {"PUT", "/admin/faqs/:id"}, {"DELETE", "/admin/faqs/:id"},
 			{"GET", "/admin/contacts"}, {"GET", "/admin/contacts/:id"}, {"PUT", "/admin/contacts/:id"}, {"PATCH", "/admin/contacts/:id/status"}, {"DELETE", "/admin/contacts/:id"},
 			{"GET", "/departments"}, {"GET", "/professors"}, {"GET", "/professors/filters"}, {"GET", "/professors/:id"},
@@ -53,7 +53,9 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 			"/admin/professors", "/admin/internships", "/admin/reviews", "/admin/dashboard/stats",
 			"/admin/documents", "/admin/clubs", "/admin/audit-logs", "/admin/goz-overview",
 			"/admin/banners", "/admin/events", "/admin/about",
-			"/user/pdpa", "/credit-tracking/profile", "/credit-tracking/subjects", "/internships/bookmarks", "/documents/bookmarks",
+			"/dashboard/overview", "/dashboard/traffic", "/dashboard/categories", "/dashboard/export",
+			"/activities",
+			"/user/pdpa", "/credit-tracking/profile", "/credit-tracking/subjects", "/internships/bookmarks", "/documents/bookmarks", "/articles/bookmarks",
 		} {
 			request := httptest.NewRequest(http.MethodGet, prefix+path, nil)
 			request.Header.Set("X-User-Role", "editor")
@@ -61,6 +63,20 @@ func TestUnifiedRoutesAndAuthentication(t *testing.T) {
 			engine.ServeHTTP(response, request)
 			if response.Code != http.StatusUnauthorized {
 				t.Errorf("unauthenticated %s: %d", path, response.Code)
+			}
+		}
+		for _, tc := range []struct{ method, path string }{
+			{http.MethodDelete, "/comments/123"},
+			{http.MethodPost, "/dashboard/traffic/record"},
+			{http.MethodPost, "/activities"},
+			{http.MethodPost, "/admin/media/upload"},
+			{http.MethodPost, "/upload/image"},
+		} {
+			request := httptest.NewRequest(tc.method, prefix+tc.path, nil)
+			response := httptest.NewRecorder()
+			engine.ServeHTTP(response, request)
+			if response.Code != http.StatusUnauthorized {
+				t.Errorf("unauthenticated %s %s: %d", tc.method, prefix+tc.path, response.Code)
 			}
 		}
 	}

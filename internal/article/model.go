@@ -104,7 +104,9 @@ type Article struct {
 	MetaDescription    string         `gorm:"type:text;column:meta_description" json:"meta_description"`
 	SEOMetaDescription string         `gorm:"type:text;column:seo_meta_description" json:"seo_meta_description,omitempty"`
 	ViewsCount         int64          `gorm:"not null;default:0" json:"views_count"`
+	IsBookmarked       bool           `gorm:"-" json:"is_bookmarked"`
 	References         []string       `gorm:"serializer:json" json:"references,omitempty"`
+	Footnotes          []string       `gorm:"serializer:json;not null;default:'[]'" json:"footnotes"`
 	CreatedAt          time.Time      `gorm:"not null" json:"created_at"`
 	UpdatedAt          time.Time      `gorm:"not null" json:"updated_at"`
 	DeletedAt          gorm.DeletedAt `gorm:"index" json:"deleted_at,omitempty"`
@@ -112,6 +114,16 @@ type Article struct {
 
 func (Article) TableName() string {
 	return "articles"
+}
+
+type ArticleBookmark struct {
+	UserID    string    `gorm:"type:uuid;primaryKey" json:"user_id"`
+	ArticleID string    `gorm:"type:uuid;primaryKey" json:"article_id"`
+	CreatedAt time.Time `gorm:"not null" json:"created_at"`
+}
+
+func (ArticleBookmark) TableName() string {
+	return "article_bookmarks"
 }
 
 func (a *Article) AfterFind(_ *gorm.DB) error {
@@ -173,6 +185,9 @@ func (a *Article) PopulateLabels() {
 	if a.References == nil {
 		a.References = []string{}
 	}
+	if a.Footnotes == nil {
+		a.Footnotes = []string{}
+	}
 }
 
 func ParseStatus(s string) Status {
@@ -192,9 +207,12 @@ func ParseStatus(s string) Status {
 func ParseVisibility(v string) Visibility {
 	clean := strings.ToLower(strings.TrimSpace(v))
 	switch clean {
-	case "private", "ส่วนตัว":
+	case "private", "ส่วนตัว", "ส่วนตัว (เฉพาะแอดมิน)", "ส่วนตัว(เฉพาะแอดมิน)", "เฉพาะแอดมิน", "admin_only", "hidden":
 		return VisibilityPrivate
 	default:
+		if strings.HasPrefix(clean, "ส่วนตัว") || strings.Contains(clean, "เฉพาะแอดมิน") {
+			return VisibilityPrivate
+		}
 		return VisibilityPublic
 	}
 }
