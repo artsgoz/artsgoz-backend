@@ -280,9 +280,28 @@ func TestGoogleStudentEmailPolicy(t *testing.T) {
 	}
 	// Existing profiles cannot bypass the provider rule on protected requests.
 	repo := newMockUserRepository()
-	repo.CreateUser(context.Background(), &user.User{ID: "existing", FirebaseUID: "uid", Email: "person@gmail.com"})
+	repo.CreateUser(context.Background(), &user.User{ID: "existing", FirebaseUID: "uid", Email: "person@gmail.com", Role: "member"})
 	svc := auth.NewService(repo, clientFor(firebaseToken("uid", "person@gmail.com", "google.com", true)))
 	if _, err := svc.VerifyAndGetUserFromFirebase(context.Background(), "token"); !errors.Is(err, auth.ErrGoogleEmailDomain) {
-		t.Fatalf("existing profile bypass: %v", err)
+		t.Fatalf("existing profile google bypass: %v", err)
+	}
+	// Pre-existing member/student password accounts with non-CU emails are also rejected on both login and protected requests (AUTH-003/AUTH-009).
+	pwMemberSvc := auth.NewService(repo, clientFor(firebaseToken("uid", "person@gmail.com", "password", true)))
+	if _, err := pwMemberSvc.FirebaseLogin(context.Background(), auth.FirebaseLoginRequest{IDToken: "token"}); !errors.Is(err, auth.ErrGoogleEmailDomain) {
+		t.Fatalf("existing non-CU member password login bypass: %v", err)
+	}
+	if _, err := pwMemberSvc.VerifyAndGetUserFromFirebase(context.Background(), "token"); !errors.Is(err, auth.ErrGoogleEmailDomain) {
+		t.Fatalf("existing non-CU member password verify bypass: %v", err)
+	}
+	// Pre-existing unlinked student account with non-CU email cannot link via password either.
+	unlinkedRepo := newMockUserRepository()
+	unlinkedRepo.CreateUser(context.Background(), &user.User{ID: "legacy-student", Email: "legacy@gmail.com", Role: "student"})
+	unlinkedSvc := auth.NewService(unlinkedRepo, clientFor(firebaseToken("new-uid", "legacy@gmail.com", "password", true)))
+	if _, err := unlinkedSvc.FirebaseLogin(context.Background(), auth.FirebaseLoginRequest{IDToken: "token"}); !errors.Is(err, auth.ErrGoogleEmailDomain) {
+		t.Fatalf("unlinked non-CU student password login bypass: %v", err)
+	}
+	// Pre-provisioned CMS/admin password accounts with non-CU emails remain allowed on both login and protected requests.
+	if _, err := adminSvc.VerifyAndGetUserFromFirebase(context.Background(), "token"); err != nil {
+		t.Fatalf("pre-provisioned admin verify failed: %v", err)
 	}
 }

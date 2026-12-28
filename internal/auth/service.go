@@ -39,6 +39,29 @@ func NewService(users UserRepository, firebaseClient FirebaseClient) *Service {
 	return &Service{users: users, firebaseClient: firebaseClient}
 }
 
+func isStudentChulaEmail(email string) bool {
+	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(email)), "@student.chula.ac.th")
+}
+
+func isPrivilegedRole(role string) bool {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "writer", "staff", "editor", "admin", "superadmin":
+		return true
+	default:
+		return false
+	}
+}
+
+func isProfileEmailAllowed(profile *user.User) bool {
+	if profile == nil {
+		return false
+	}
+	if isPrivilegedRole(profile.Role) {
+		return true
+	}
+	return isStudentChulaEmail(profile.Email)
+}
+
 func (s *Service) verify(ctx context.Context, idToken string) (*firebaseauth.Token, error) {
 	if s.firebaseClient == nil {
 		return nil, ErrFirebaseUnavailable
@@ -77,6 +100,9 @@ func (s *Service) FirebaseLogin(ctx context.Context, req FirebaseLoginRequest) (
 		return nil, fmt.Errorf("find Firebase profile: %w", err)
 	}
 	if profile != nil {
+		if !isProfileEmailAllowed(profile) {
+			return nil, ErrGoogleEmailDomain
+		}
 		return &LoginResponse{Token: strings.TrimSpace(req.IDToken), User: profile}, nil
 	}
 
@@ -91,6 +117,9 @@ func (s *Service) FirebaseLogin(ctx context.Context, req FirebaseLoginRequest) (
 		return nil, fmt.Errorf("find legacy profile: %w", err)
 	}
 	if profile != nil {
+		if !isProfileEmailAllowed(profile) {
+			return nil, ErrGoogleEmailDomain
+		}
 		verified, _ := token.Claims["email_verified"].(bool)
 		if !verified || (profile.FirebaseUID != "" && profile.FirebaseUID != token.UID) {
 			return nil, ErrAccountConflict
@@ -105,7 +134,7 @@ func (s *Service) FirebaseLogin(ctx context.Context, req FirebaseLoginRequest) (
 	} else {
 		// Self-registration is restricted to @student.chula.ac.th accounts.
 		// Pre-provisioned admin/staff accounts already exist in PostgreSQL and hit the branches above.
-		if !strings.HasSuffix(email, "@student.chula.ac.th") {
+		if !isStudentChulaEmail(email) {
 			return nil, ErrGoogleEmailDomain
 		}
 		id := uuid.NewString()
@@ -183,6 +212,9 @@ func (s *Service) VerifyAndGetUserFromFirebase(ctx context.Context, idToken stri
 	}
 	if profile == nil {
 		return nil, ErrInvalidToken
+	}
+	if !isProfileEmailAllowed(profile) {
+		return nil, ErrGoogleEmailDomain
 	}
 	return profile, nil
 }

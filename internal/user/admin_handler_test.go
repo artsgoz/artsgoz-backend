@@ -150,6 +150,40 @@ func TestUserRoutes_AdminDashboardRBAC(t *testing.T) {
 	if rec2.Code != http.StatusOK {
 		t.Fatalf("expected 200 for staff on /admin/dashboard, got %d: %s", rec2.Code, rec2.Body.String())
 	}
+
+	// Member cannot access /admin/me* or /admin/avatar endpoints (defense-in-depth RBAC)
+	adminProfileRoutes := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/v1/admin/me"},
+		{http.MethodPut, "/api/v1/admin/me"},
+		{http.MethodPut, "/api/v1/admin/me/password"},
+		{http.MethodPost, "/api/v1/admin/me/avatar"},
+		{http.MethodPost, "/api/v1/admin/avatar"},
+	}
+	for _, rt := range adminProfileRoutes {
+		reqDeny, _ := http.NewRequest(rt.method, rt.path, nil)
+		reqDeny.Header.Set("X-User-ID", "u-member")
+		reqDeny.Header.Set("X-User-Role", "member")
+		recDeny := httptest.NewRecorder()
+		router.ServeHTTP(recDeny, reqDeny)
+		if recDeny.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for member on %s %s, got %d: %s", rt.method, rt.path, recDeny.Code, recDeny.Body.String())
+		}
+	}
+
+	// CMS roles (writer/staff/editor/admin/superadmin) can still access /admin/me
+	for _, role := range []string{"writer", "staff", "editor", "admin", "superadmin"} {
+		reqAllow, _ := http.NewRequest(http.MethodGet, "/api/v1/admin/me", nil)
+		reqAllow.Header.Set("X-User-ID", "u-admin")
+		reqAllow.Header.Set("X-User-Role", role)
+		recAllow := httptest.NewRecorder()
+		router.ServeHTTP(recAllow, reqAllow)
+		if recAllow.Code != http.StatusOK {
+			t.Fatalf("expected 200 for %s on GET /admin/me, got %d: %s", role, recAllow.Code, recAllow.Body.String())
+		}
+	}
 }
 
 func TestUserRoutes_AdminUsersAndRoleEscalationGuard(t *testing.T) {
