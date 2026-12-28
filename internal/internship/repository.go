@@ -24,10 +24,16 @@ type Repository interface {
 	RemoveBookmark(ctx context.Context, userID string, internshipID string) error
 
 	ListReviews(ctx context.Context, filter ListFilter) ([]Review, int64, error)
+	ListUserReviews(ctx context.Context, userID string) ([]Review, error)
 	FindReviewByID(ctx context.Context, id string) (*Review, error)
 	CreateReview(ctx context.Context, review *Review) error
 	UpdateReviewStatus(ctx context.Context, id string, status string, rejectReason string) error
 	DeleteReview(ctx context.Context, id string) error
+
+	ListUserReviewBookmarkIDs(ctx context.Context, userID string) ([]string, error)
+	ListBookmarkedReviews(ctx context.Context, userID string) ([]Review, error)
+	AddReviewBookmark(ctx context.Context, userID string, reviewID string) error
+	RemoveReviewBookmark(ctx context.Context, userID string, reviewID string) error
 }
 
 type GormRepository struct {
@@ -226,4 +232,50 @@ func (r *GormRepository) DeleteReview(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (r *GormRepository) ListUserReviews(ctx context.Context, userID string) ([]Review, error) {
+	var items []Review
+	err := r.db.WithContext(ctx).
+		Where("user_id = ?", userID).
+		Order("created_at DESC").
+		Find(&items).Error
+	return items, err
+}
+
+func (r *GormRepository) ListUserReviewBookmarkIDs(ctx context.Context, userID string) ([]string, error) {
+	var ids []string
+	err := r.db.WithContext(ctx).
+		Model(&ReviewBookmark{}).
+		Where("user_id = ?", userID).
+		Pluck("review_id", &ids).Error
+	return ids, err
+}
+
+func (r *GormRepository) ListBookmarkedReviews(ctx context.Context, userID string) ([]Review, error) {
+	var items []Review
+	err := r.db.WithContext(ctx).
+		Joins("JOIN review_bookmarks ON review_bookmarks.review_id = reviews.id").
+		Where("review_bookmarks.user_id = ? AND reviews.status = ?", userID, "approved").
+		Order("review_bookmarks.created_at DESC").
+		Find(&items).Error
+	for i := range items {
+		items[i].IsBookmarked = true
+	}
+	return items, err
+}
+
+func (r *GormRepository) AddReviewBookmark(ctx context.Context, userID string, reviewID string) error {
+	bookmark := &ReviewBookmark{
+		UserID:    userID,
+		ReviewID:  reviewID,
+		CreatedAt: time.Now().UTC(),
+	}
+	return r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(bookmark).Error
+}
+
+func (r *GormRepository) RemoveReviewBookmark(ctx context.Context, userID string, reviewID string) error {
+	return r.db.WithContext(ctx).
+		Where("user_id = ? AND review_id = ?", userID, reviewID).
+		Delete(&ReviewBookmark{}).Error
 }

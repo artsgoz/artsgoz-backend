@@ -54,6 +54,10 @@ func (u *adminService) GetAllUsers() ([]*User, error) {
 }
 
 func (u *adminService) UpdateUserRole(id string, role string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("%w: user ID is required", ErrValidation)
+	}
 	role = strings.ToLower(strings.TrimSpace(role))
 	if role == "" {
 		return fmt.Errorf("%w: role is required", ErrValidation)
@@ -108,21 +112,28 @@ func (u *adminService) UpdateProfile(ctx context.Context, id string, req UpdateP
 		req.Email = ""
 	}
 
+	if req.Username != "" && utf8.RuneCountInString(req.Username) > 100 {
+		return nil, fmt.Errorf("%w: username must be at most 100 characters", ErrValidation)
+	}
+	if req.AvatarURL != "" {
+		if utf8.RuneCountInString(req.AvatarURL) > 512 {
+			return nil, fmt.Errorf("%w: avatar_url must be at most 512 characters", ErrValidation)
+		}
+		lowerAvatar := strings.ToLower(req.AvatarURL)
+		if !strings.HasPrefix(lowerAvatar, "https://") && !strings.HasPrefix(lowerAvatar, "http://") && !strings.HasPrefix(req.AvatarURL, "/") {
+			return nil, fmt.Errorf("%w: avatar_url must be an http(s) URL or relative path", ErrValidation)
+		}
+	}
+
 	if !hasExtra {
 		return u.userRepo.UpdateProfile(id, req.Username, req.Email, req.AvatarURL)
 	}
 
 	updates := map[string]any{}
 	if req.Username != "" {
-		if utf8.RuneCountInString(req.Username) > 100 {
-			return nil, fmt.Errorf("%w: username must be at most 100 characters", ErrValidation)
-		}
 		updates["username"] = req.Username
 	}
 	if req.AvatarURL != "" {
-		if utf8.RuneCountInString(req.AvatarURL) > 512 {
-			return nil, fmt.Errorf("%w: avatar_url must be at most 512 characters", ErrValidation)
-		}
 		updates["avatar_url"] = req.AvatarURL
 	}
 	if req.FullName != nil {

@@ -43,11 +43,20 @@ type Review struct {
 	Date            string    `json:"date" gorm:"type:varchar(20);default:''"`
 	Status          string    `json:"status" gorm:"type:varchar(30);not null;default:'pending';index"`
 	RejectReason    string    `json:"reject_reason,omitempty" gorm:"type:text;default:''"`
+	IsBookmarked    bool      `json:"is_bookmarked" gorm:"-"`
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 func (Review) TableName() string { return "reviews" }
+
+type ReviewBookmark struct {
+	UserID    string    `json:"user_id" gorm:"type:uuid;primaryKey"`
+	ReviewID  string    `json:"review_id" gorm:"type:uuid;primaryKey"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (ReviewBookmark) TableName() string { return "review_bookmarks" }
 
 type ListFilter struct {
 	Query           string

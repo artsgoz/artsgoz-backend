@@ -5,15 +5,21 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/artsgoz/artsgoz-backend/internal/audit"
 	"github.com/gin-gonic/gin"
 )
 
 type Handler struct {
-	service *Service
+	service  *Service
+	auditSvc *audit.Service
 }
 
-func NewHandler(service *Service) *Handler {
-	return &Handler{service: service}
+func NewHandler(service *Service, auditSvc ...*audit.Service) *Handler {
+	var a *audit.Service
+	if len(auditSvc) > 0 {
+		a = auditSvc[0]
+	}
+	return &Handler{service: service, auditSvc: a}
 }
 
 func (h *Handler) ListDepartments(c *gin.Context) {
@@ -105,6 +111,7 @@ func (h *Handler) Create(c *gin.Context) {
 		writeServiceError(c, err, "failed to create professor")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "เพิ่มข้อมูลอาจารย์", "professor", created.ID, created.Name, "approved")
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": created})
 }
 
@@ -119,6 +126,7 @@ func (h *Handler) Update(c *gin.Context) {
 		writeServiceError(c, err, "failed to update professor")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "แก้ไขข้อมูลอาจารย์", "professor", updated.ID, updated.Name, "approved")
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": updated})
 }
 
@@ -127,6 +135,7 @@ func (h *Handler) Delete(c *gin.Context) {
 		writeServiceError(c, err, "failed to delete professor")
 		return
 	}
+	audit.RecordFromContext(c, h.auditSvc, "ลบข้อมูลอาจารย์", "professor", c.Param("id"), "", "approved")
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "professor deleted"})
 }
 

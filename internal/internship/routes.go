@@ -43,8 +43,12 @@ func RegisterRoutes(router *gin.RouterGroup, handler *Handler, requireAuth gin.H
 
 	reviews := router.Group("/reviews")
 	{
-		reviews.GET("", handler.ListPublicReviews)
+		reviews.GET("", withOptionalAuth(handler.ListPublicReviews)...)
+		reviews.GET("/me", requireAuth, handler.ListMyReviews)
+		reviews.GET("/bookmarks", requireAuth, handler.ListReviewBookmarks)
 		reviews.POST("", createReviewHandlers...)
+		reviews.POST("/:id/bookmark", requireAuth, handler.AddReviewBookmark)
+		reviews.DELETE("/:id/bookmark", requireAuth, handler.RemoveReviewBookmark)
 	}
 
 	// Admin Internship & Review Management (fail-closed if AdminMiddlewares not specified)
@@ -66,6 +70,7 @@ func RegisterRoutes(router *gin.RouterGroup, handler *Handler, requireAuth gin.H
 		admin.GET("/reviews", handler.ListAdminReviews)
 		admin.PUT("/reviews/:id/approve", handler.ApproveReview)
 		admin.PUT("/reviews/:id/reject", handler.RejectReview)
+		admin.PUT("/reviews/:id/hide", handler.HideReview)
 		admin.DELETE("/reviews/:id", handler.DeleteReview)
 	}
 }

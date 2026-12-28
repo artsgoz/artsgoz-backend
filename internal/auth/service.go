@@ -17,7 +17,7 @@ var (
 	ErrInvalidToken        = errors.New("invalid or expired Firebase token")
 	ErrFirebaseUnavailable = errors.New("Firebase authentication is not configured")
 	ErrAccountConflict     = errors.New("account cannot be linked; verify your email and use the Firebase account already linked to this profile")
-	ErrGoogleEmailDomain   = errors.New("Google sign-in requires a verified @student.chula.ac.th email")
+	ErrGoogleEmailDomain   = errors.New("sign-in requires a @student.chula.ac.th email")
 	ErrInvalidUsername     = errors.New("username must contain between 3 and 50 characters")
 )
 
@@ -37,6 +37,29 @@ type Service struct {
 
 func NewService(users UserRepository, firebaseClient FirebaseClient) *Service {
 	return &Service{users: users, firebaseClient: firebaseClient}
+}
+
+func isStudentChulaEmail(email string) bool {
+	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(email)), "@student.chula.ac.th")
+}
+
+func isPrivilegedRole(role string) bool {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "writer", "staff", "editor", "admin", "superadmin":
+		return true
+	default:
+		return false
+	}
+}
+
+func isProfileEmailAllowed(profile *user.User) bool {
+	if profile == nil {
+		return false
+	}
+	if isPrivilegedRole(profile.Role) {
+		return true
+	}
+	return isStudentChulaEmail(profile.Email)
 }
 
 func (s *Service) verify(ctx context.Context, idToken string) (*firebaseauth.Token, error) {
@@ -77,6 +100,9 @@ func (s *Service) FirebaseLogin(ctx context.Context, req FirebaseLoginRequest) (
 		return nil, fmt.Errorf("find Firebase profile: %w", err)
 	}
 	if profile != nil {
+		if !isProfileEmailAllowed(profile) {
+			return nil, ErrGoogleEmailDomain
+		}
 		return &LoginResponse{Token: strings.TrimSpace(req.IDToken), User: profile}, nil
 	}
 
@@ -91,6 +117,9 @@ func (s *Service) FirebaseLogin(ctx context.Context, req FirebaseLoginRequest) (
 		return nil, fmt.Errorf("find legacy profile: %w", err)
 	}
 	if profile != nil {
+		if !isProfileEmailAllowed(profile) {
+			return nil, ErrGoogleEmailDomain
+		}
 		verified, _ := token.Claims["email_verified"].(bool)
 		if !verified || (profile.FirebaseUID != "" && profile.FirebaseUID != token.UID) {
 			return nil, ErrAccountConflict
@@ -103,19 +132,32 @@ func (s *Service) FirebaseLogin(ctx context.Context, req FirebaseLoginRequest) (
 		}
 		profile.FirebaseUID = token.UID
 	} else {
+		// Self-registration is restricted to @student.chula.ac.th accounts.
+		// Pre-provisioned admin/staff accounts already exist in PostgreSQL and hit the branches above.
+		if !isStudentChulaEmail(email) {
+			return nil, ErrGoogleEmailDomain
+		}
 		id := uuid.NewString()
 		username := strings.TrimSpace(req.Username)
 		if username != "" && (len([]rune(username)) < 3 || len([]rune(username)) > 50) {
 			return nil, ErrInvalidUsername
 		}
 		if username == "" {
-			// The UUID suffix avoids clashes between email local parts and concurrent sign-ins.
 			local := strings.SplitN(email, "@", 2)[0]
 			localRunes := []rune(local)
 			if len(localRunes) > 50 {
 				local = string(localRunes[:50])
 			}
-			username = local + "_" + id
+			candidate := local
+			if len([]rune(candidate)) < 3 {
+				candidate = local + "_" + id[:8]
+			} else if existing, err := s.users.FindByUsername(ctx, candidate); err == nil && existing != nil {
+				if len([]rune(local)) > 41 {
+					local = string([]rune(local)[:41])
+				}
+				candidate = local + "_" + id[:8]
+			}
+			username = candidate
 		} else {
 			existing, err := s.users.FindByUsername(ctx, username)
 			if err != nil {
@@ -125,9 +167,22 @@ func (s *Service) FirebaseLogin(ctx context.Context, req FirebaseLoginRequest) (
 				return nil, ErrAccountConflict
 			}
 		}
+		fullName, _ := token.Claims["name"].(string)
+		fullName = strings.TrimSpace(fullName)
+		if len([]rune(fullName)) > 255 {
+			fullName = string([]rune(fullName)[:255])
+		}
 		now := time.Now().UTC()
-		profile = &user.User{ID: id, FirebaseUID: token.UID, Username: username, Email: email,
-			Role: "member", CreatedAt: now, UpdatedAt: now}
+		profile = &user.User{
+			ID:          id,
+			FirebaseUID: token.UID,
+			Username:    username,
+			Email:       email,
+			FullName:    fullName,
+			Role:        "member",
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		}
 		if err := s.users.CreateUser(ctx, profile); err != nil {
 			// Concurrent first sign-ins can both reach the insert. Reuse the winning UID.
 			existing, lookupErr := s.users.FindByFirebaseUID(ctx, token.UID)
@@ -157,6 +212,9 @@ func (s *Service) VerifyAndGetUserFromFirebase(ctx context.Context, idToken stri
 	}
 	if profile == nil {
 		return nil, ErrInvalidToken
+	}
+	if !isProfileEmailAllowed(profile) {
+		return nil, ErrGoogleEmailDomain
 	}
 	return profile, nil
 }

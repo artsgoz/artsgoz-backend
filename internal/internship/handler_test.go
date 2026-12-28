@@ -293,3 +293,165 @@ func TestInternshipHandler_RecordsAuditLogsOnModeration(t *testing.T) {
 		t.Fatalf("unexpected audit log entries: %#v", auditRepo.logs)
 	}
 }
+
+func TestInternshipHandler_ReviewBookmarksMyReviewsHideAndIdempotency(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repo := newStubRepo()
+	svc := internship.NewService(repo)
+	auditRepo := &stubAuditRepo{}
+	auditSvc := audit.NewService(auditRepo)
+
+	studentID := uuid.NewString()
+	adminID := uuid.NewString()
+
+	r := gin.New()
+	api := r.Group("/api/v1")
+	requireAuth := func(c *gin.Context) {
+		uid := c.GetHeader("X-User-ID")
+		role := c.GetHeader("X-User-Role")
+		if uid == "" {
+			c.AbortWithStatus(http.StatusUnauthorized)
+			return
+		}
+		c.Set("user_id", uid)
+		c.Set("username", "tester")
+		c.Set("user_role", role)
+		c.Next()
+	}
+	optionalAuth := func(c *gin.Context) {
+		if uid := c.GetHeader("X-User-ID"); uid != "" {
+			c.Set("user_id", uid)
+			c.Set("user_role", c.GetHeader("X-User-Role"))
+		}
+		c.Next()
+	}
+	h := internship.NewHandler(svc, auditSvc)
+	internship.RegisterRoutes(api, h, requireAuth, internship.RouteOptions{
+		OptionalAuth:     optionalAuth,
+		AdminMiddlewares: []gin.HandlerFunc{requireAuth, server.RequireRoles(server.RoleAdmin)},
+	})
+
+	// 1. Student submits review -> 201 and creates pending audit log
+	reqCreate := httptest.NewRequest(http.MethodPost, "/api/v1/reviews", strings.NewReader(`{"company":"Bookmark Co","role":"Intern","content":"Helpful team","rating":5}`))
+	reqCreate.Header.Set("Content-Type", "application/json")
+	reqCreate.Header.Set("X-User-ID", studentID)
+	reqCreate.Header.Set("X-User-Role", "member")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, reqCreate)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST /reviews expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var createRes struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &createRes)
+	revID := createRes.Data.ID
+
+	if len(auditRepo.logs) != 1 || auditRepo.logs[0].Status != "pending" {
+		t.Fatalf("expected pending audit log on POST /reviews, got %#v", auditRepo.logs)
+	}
+
+	// 2. Student can view own pending review via GET /reviews/me
+	reqMe := httptest.NewRequest(http.MethodGet, "/api/v1/reviews/me", nil)
+	reqMe.Header.Set("X-User-ID", studentID)
+	reqMe.Header.Set("X-User-Role", "member")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, reqMe)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /reviews/me expected 200, got %d", rec.Code)
+	}
+	var myReviews struct {
+		Data []internship.Review `json:"data"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &myReviews)
+	if len(myReviews.Data) != 1 || myReviews.Data[0].Status != "pending" {
+		t.Fatalf("unexpected /reviews/me: %#v", myReviews.Data)
+	}
+
+	// 3. Cannot bookmark a pending review -> 404
+	reqBMPending := httptest.NewRequest(http.MethodPost, "/api/v1/reviews/"+revID+"/bookmark", nil)
+	reqBMPending.Header.Set("X-User-ID", studentID)
+	reqBMPending.Header.Set("X-User-Role", "member")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, reqBMPending)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("bookmark pending review expected 404, got %d", rec.Code)
+	}
+
+	// 4. Admin approves review -> 200; duplicate approve -> 409 Conflict
+	reqApp := httptest.NewRequest(http.MethodPut, "/api/v1/admin/reviews/"+revID+"/approve", nil)
+	reqApp.Header.Set("X-User-ID", adminID)
+	reqApp.Header.Set("X-User-Role", "admin")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, reqApp)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("approve expected 200, got %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, reqApp)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate approve expected 409, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 5. Bookmark approved review, verify GET /reviews and GET /reviews/bookmarks
+	reqBM := httptest.NewRequest(http.MethodPost, "/api/v1/reviews/"+revID+"/bookmark", nil)
+	reqBM.Header.Set("X-User-ID", studentID)
+	reqBM.Header.Set("X-User-Role", "member")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, reqBM)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bookmark approved review expected 200, got %d", rec.Code)
+	}
+
+	reqList := httptest.NewRequest(http.MethodGet, "/api/v1/reviews", nil)
+	reqList.Header.Set("X-User-ID", studentID)
+	reqList.Header.Set("X-User-Role", "member")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, reqList)
+	var pubList struct {
+		Data []internship.Review `json:"data"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &pubList)
+	if len(pubList.Data) != 1 || !pubList.Data[0].IsBookmarked {
+		t.Fatalf("expected is_bookmarked=true on public list, got %#v", pubList.Data)
+	}
+
+	reqBMList := httptest.NewRequest(http.MethodGet, "/api/v1/reviews/bookmarks", nil)
+	reqBMList.Header.Set("X-User-ID", studentID)
+	reqBMList.Header.Set("X-User-Role", "member")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, reqBMList)
+	var bmList struct {
+		Data []internship.Review `json:"data"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &bmList)
+	if len(bmList.Data) != 1 || bmList.Data[0].ID != revID {
+		t.Fatalf("expected 1 bookmarked review, got %#v", bmList.Data)
+	}
+
+	// 6. Admin hides approved review -> 200; duplicate hide -> 409 Conflict
+	reqHide := httptest.NewRequest(http.MethodPut, "/api/v1/admin/reviews/"+revID+"/hide", nil)
+	reqHide.Header.Set("X-User-ID", adminID)
+	reqHide.Header.Set("X-User-Role", "admin")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, reqHide)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hide expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, reqHide)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate hide expected 409, got %d", rec.Code)
+	}
+
+	// Hidden review disappears from public list and bookmarks
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, reqList)
+	pubList.Data = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &pubList)
+	if len(pubList.Data) != 0 {
+		t.Fatalf("expected hidden review excluded from public list, got %#v", pubList.Data)
+	}
+}
